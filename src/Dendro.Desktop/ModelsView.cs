@@ -263,6 +263,16 @@ internal sealed class ModelsView : DockPanel
             Ui.Text(growth ? "Entradas e agregação por parcela" : "Entradas por árvore")
         );
         form.Children.Add(bindings);
+        if (growth)
+        {
+            string summary = FixedInputReferenceSummary(row);
+            if (summary.Length > 0)
+            {
+                Ui.Section(form, "Referência das entradas fixas salvas no ajuste");
+                Ui.Field(form, "X2 / IS", Ui.Text(summary, 12));
+                Ui.AddHelp(form, "Esta referência é mantida fixa ao comparar ou projetar a curva. Modelos antigos podem não ter o critério de origem registrado.");
+            }
+        }
         var customId = Ui.Input(row.S("modelo", "personalizado"));
         if (growth)
             Ui.Field(form, "Identificador do modelo personalizado", customId);
@@ -361,6 +371,28 @@ internal sealed class ModelsView : DockPanel
             }
         };
         window.ShowDialog();
+    }
+
+    private static string FixedInputReferenceSummary(JsonObject model)
+    {
+        var values = model["fixed_inputs"] as JsonObject;
+        if (values is null || values.Count == 0) return "";
+        var references = model["fixed_input_references"] as JsonObject;
+        return string.Join("; ", values.Select(pair =>
+        {
+            double value = Dendro.Core.JsonExtensions.Number(pair.Value, double.NaN);
+            string number = double.IsFinite(value) ? value.ToString("G12", System.Globalization.CultureInfo.CurrentCulture) : "inválido";
+            if (references?[pair.Key] is not JsonObject reference)
+                return $"{pair.Key} = {number} (referência antiga sem critério registrado)";
+            string method = reference.S("method") switch
+            {
+                "fit_mean" => $"média geral do ajuste, {reference.N("count"):N0} observações",
+                "interval_mean" => $"média no intervalo de {reference.S("x1_column")} {reference.N("x1_min"):G6}–{reference.N("x1_max"):G6} {reference.S("x1_unit")} ({reference.N("count"):N0} observações)",
+                "custom" => "valor informado",
+                _ => "critério não identificado",
+            };
+            return $"{pair.Key} = {number} · {method}";
+        }));
     }
 
     private Task EditVersion(int index)

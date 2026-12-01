@@ -184,7 +184,7 @@ public static class ProjectModels
         if (request["fixed_inputs"] is JsonObject fixedInputs)
             row["fixed_inputs"] = fixedInputs.DeepClone();
         if (index >= 0 && models[index].S("modelo") == family)
-            foreach (string key in new[] { "formula", "modelo_nome", "unidade_idade", "entradas", "fixed_inputs" })
+            foreach (string key in new[] { "formula", "modelo_nome", "unidade_idade", "entradas", "fixed_inputs", "fixed_input_references" })
                 if (models[index]![key] is { } old)
                     row[key] = old.DeepClone();
         if (request["inputs"] is not null)
@@ -193,6 +193,8 @@ public static class ProjectModels
             row["formula"] = request.S("formula");
             row["entradas"] = request["inputs"]!.DeepClone();
         }
+        if (request["fixed_input_references"] is JsonObject references)
+            row["fixed_input_references"] = references.DeepClone();
         if (
             models
                 .Where((_, i) => i != index)
