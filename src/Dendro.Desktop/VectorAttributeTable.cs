@@ -49,7 +49,7 @@ internal sealed class VectorAttributeTable : DockPanel
         VirtualizingPanel.SetIsVirtualizing(grid,true);VirtualizingPanel.SetVirtualizationMode(grid,VirtualizationMode.Recycling);
         foreach (var field in dbf.Fields)
         {
-            grid.Columns.Add(new DataGridTextColumn { Header = field.Name, Binding = new Binding("[" + field.Name + "]") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus }, IsReadOnly = !field.Editable, MinWidth = 100, Width = DataGridLength.SizeToHeader });
+            grid.Columns.Add(new DataGridTextColumn { Header = field.Name, SortMemberPath = field.Name, Binding = new Binding("[" + field.Name + "]") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, IsReadOnly = !field.Editable, MinWidth = 100, Width = DataGridLength.SizeToHeader });
         }
         view=table.DefaultView;grid.ItemsSource = view;
         grid.CellEditEnding += (_, e) => { if (e.EditAction == DataGridEditAction.Commit) MarkDirty(); };
@@ -133,15 +133,19 @@ internal sealed class VectorAttributeTable : DockPanel
 
     private void Save()
     {
-        grid.CommitEdit(DataGridEditingUnit.Cell, true); grid.CommitEdit(DataGridEditingUnit.Row, true);
-        try
-        {
-            dbf.Write(table);
-            dirty = false; owner.Session.Touch();
-            editStatus.Text = "Edições salvas no arquivo DBF";
-            owner.Log("Tabela de atributos salva no shapefile.");
-        }
+        try { SaveChanges(); }
         catch (Exception ex) { Ui.Alert("Não foi possível salvar a tabela de atributos", ex.Message, Ui.MessageTone.Error); }
+    }
+
+    private void SaveChanges()
+    {
+        grid.CommitEdit(DataGridEditingUnit.Cell, true);
+        grid.CommitEdit(DataGridEditingUnit.Row, true);
+        dbf.Write(table);
+        dirty = false;
+        owner.Session.Touch();
+        editStatus.Text = "Edições salvas no arquivo DBF";
+        owner.Log("Tabela de atributos salva no shapefile.");
     }
 
     private async Task DeleteSelectedToNewShapefile()
@@ -208,7 +212,7 @@ internal sealed class VectorAttributeTable : DockPanel
             try { char fieldType = type.SelectedIndex switch { 1 => 'N', 2 => 'D', _ => 'C' }; dbf.AddField(name.Text.Trim(), fieldType);
                 table.Columns.Add(name.Text.Trim(), typeof(string));
                 foreach (DataRow row in table.Rows) row[name.Text.Trim()] = "";
-                grid.Columns.Add(new DataGridTextColumn { Header = name.Text.Trim(), Binding = new Binding("[" + name.Text.Trim() + "]") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus }, MinWidth = 100, Width = DataGridLength.SizeToHeader });
+                grid.Columns.Add(new DataGridTextColumn { Header = name.Text.Trim(), SortMemberPath = name.Text.Trim(), Binding = new Binding("[" + name.Text.Trim() + "]") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, MinWidth = 100, Width = DataGridLength.SizeToHeader });
                 MarkDirty(); dialog.DialogResult = true;
             } catch (Exception ex) { Ui.Alert("Não foi possível adicionar o campo", ex.Message, Ui.MessageTone.Error); }
         };
@@ -217,26 +221,49 @@ internal sealed class VectorAttributeTable : DockPanel
 
     private void Calculate()
     {
+        string[] existingFields = dbf.Fields.Where(field => field.Editable).Select(field => field.Name).ToArray();
+        var destination = new ComboBox
+        {
+            ItemsSource = new[] { "Criar nova coluna" }.Concat(existingFields).ToArray(),
+            SelectedIndex = 0,
+            MinWidth = 340,
+        };
         var name = new TextBox { Text = "Calculado", MinWidth = 340 };
         var expression = new TextBox { MinWidth = 440, MinHeight = 70, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
         var type = new ComboBox { ItemsSource = new[] { "Texto", "Número", "Data" }, SelectedIndex = 0, MinWidth = 340 };
         var form = new StackPanel { Margin = new Thickness(14) };
-        form.Children.Add(Ui.Text("Nome da nova coluna")); form.Children.Add(name);
-        form.Children.Add(Ui.Text("Tipo do resultado")); form.Children.Add(type);
-        form.Children.Add(Ui.Text("Expressão · use [Nome da coluna], +, -, *, / e &")); form.Children.Add(expression);
-        form.Children.Add(Ui.Text("Exemplo: [Altura] * [DAP] / 100 ou [Gênero] & \"-\" & [Espécie]"));
+        Ui.Field(form, "Destino do resultado", destination);
+        FrameworkElement nameField = Ui.Field(form, "Nome da nova coluna", name);
+        FrameworkElement typeField = Ui.Field(form, "Tipo do resultado", type);
+        void UpdateDestinationFields()
+        {
+            bool createNew = destination.SelectedIndex == 0;
+            nameField.Visibility = typeField.Visibility = createNew ? Visibility.Visible : Visibility.Collapsed;
+        }
+        destination.SelectionChanged += (_, _) => UpdateDestinationFields();
+        UpdateDestinationFields();
+        form.Children.Add(Ui.Text("Expressão · use [Nome da coluna], +, -, *, /, & e DIAS/MESES/ANOS(data inicial; data final)")); form.Children.Add(expression);
+        form.Children.Add(Ui.Text("Exemplos: [Altura] * [DAP] / 100 · DIAS([Plantio]; [Colheita]) · MESES([Plantio]; [Colheita]) · ANOS([Plantio]; [Colheita])"));
         var accept = Ui.Button("Calcular", () => { });
         var dialog = Ui.Dialog("Calcular nova coluna", Ui.WithToolbar(Ui.Scroll(form), accept), 650, 430);
         accept.Click += async (_, _) =>
         {
             accept.IsEnabled=false;string caption=accept.Content?.ToString()??"Calcular";accept.Content="Calculando…";
+            bool resultApplied = false;
             try
             {
-                string key = name.Text.Trim();
-                if (key.Length == 0 || key.Length > 10 || key.Any(ch => !(char.IsLetterOrDigit(ch) || ch == '_'))) throw new InvalidDataException("O nome deve ter até 10 letras, números ou sublinhados.");
-                if (table.Columns.Contains(key)) throw new InvalidDataException("Já existe uma coluna com esse nome. Informe outro nome.");
+                bool createNew = destination.SelectedIndex == 0;
+                string key = createNew ? name.Text.Trim() : destination.SelectedItem?.ToString() ?? "";
+                int existingIndex = createNew ? -1 : dbf.Fields.FindIndex(field => field.Name.Equals(key, StringComparison.OrdinalIgnoreCase));
+                if (createNew)
+                {
+                    if (key.Length == 0 || key.Length > 10 || key.Any(ch => !(char.IsLetterOrDigit(ch) || ch == '_'))) throw new InvalidDataException("O nome deve ter até 10 letras, números ou sublinhados.");
+                    if (table.Columns.Contains(key)) throw new InvalidDataException("Já existe uma coluna com esse nome. Informe outro nome.");
+                }
+                else if (existingIndex < 0 || !dbf.Fields[existingIndex].Editable)
+                    throw new InvalidDataException("Selecione uma coluna DBF editável para receber os resultados.");
                 var calc = new ColumnExpression(expression.Text, table.Columns.Cast<DataColumn>().Select(c => c.ColumnName).ToArray());
-                char fieldType = type.SelectedIndex switch { 1 => 'N', 2 => 'D', _ => 'C' };
+                char fieldType = createNew ? type.SelectedIndex switch { 1 => 'N', 2 => 'D', _ => 'C' } : dbf.Fields[existingIndex].Type;
                 var output = await Task.Run(() =>
                 {
                     var values=new string[table.Rows.Count];
@@ -252,15 +279,20 @@ internal sealed class VectorAttributeTable : DockPanel
                     }
                     return values;
                 });
-                int width = fieldType == 'D' ? 8 : fieldType == 'N' ? 20 : output.Select(v => dbf.EncodedLength(v)).DefaultIfEmpty(1).Max();
-                if (width > 254) throw new InvalidDataException("Há resultados com mais de 254 bytes; divida o cálculo em colunas menores.");
-                width = Math.Max(1, width);
-                dbf.AddField(key, fieldType, width); table.Columns.Add(key, typeof(string));
-                grid.Columns.Add(new DataGridTextColumn { Header = key, Binding = new Binding("[" + key + "]") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus }, MinWidth = 100, Width = DataGridLength.SizeToHeader });
-                table.BeginLoadData();try{for (int i = 0; i < output.Length; i++) table.Rows[i][key] = fieldType == 'N' && double.TryParse(output[i], NumberStyles.Float, CultureInfo.InvariantCulture, out double n) ? n.ToString("G17", CultureInfo.InvariantCulture) : output[i];}finally{table.EndLoadData();}
-                MarkDirty(); dialog.DialogResult = true;
+                if (createNew)
+                {
+                    int width = fieldType == 'D' ? 8 : fieldType == 'N' ? 20 : output.Select(v => dbf.EncodedLength(v)).DefaultIfEmpty(1).Max();
+                    if (width > 254) throw new InvalidDataException("Há resultados com mais de 254 bytes; divida o cálculo em colunas menores.");
+                    width = Math.Max(1, width);
+                    dbf.AddField(key, fieldType, width); table.Columns.Add(key, typeof(string));
+                    grid.Columns.Add(new DataGridTextColumn { Header = key, SortMemberPath = key, Binding = new Binding("[" + key + "]") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, MinWidth = 100, Width = DataGridLength.SizeToHeader });
+                }
+                table.BeginLoadData();try{for (int i = 0; i < output.Length; i++) table.Rows[i][key] = (fieldType is 'N' or 'F') && double.TryParse(output[i], NumberStyles.Float, CultureInfo.InvariantCulture, out double n) ? n.ToString("G17", CultureInfo.InvariantCulture) : output[i];}finally{table.EndLoadData();}
+                MarkDirty(); resultApplied = true;
+                SaveChanges();
+                dialog.DialogResult = true;
             }
-            catch (Exception ex) { Ui.Alert("Não foi possível calcular a coluna", ex.Message, Ui.MessageTone.Error); }
+            catch (Exception ex) { Ui.Alert(resultApplied ? "A coluna foi calculada, mas não foi possível salvá-la" : "Não foi possível calcular a coluna", ex.Message, Ui.MessageTone.Error); }
             finally{accept.Content=caption;accept.IsEnabled=true;}
         };
         dialog.ShowDialog();
@@ -459,6 +491,7 @@ internal sealed class DbfTable
     private string ReadOriginalValue(byte[] row, int col) => encoding.GetString(row, FieldOffsetOriginal(col), originalWidths[col]).Trim();
     private byte[] Format(string value, Field f)
     {
+        value = value.Trim();
         if (f.Type == 'C')
         {
             byte[] raw = encoding.GetBytes(value); if (raw.Length > f.Width) throw new InvalidDataException($"O texto '{value}' excede {f.Width} bytes no campo {f.Name}.");
@@ -474,10 +507,18 @@ internal sealed class DbfTable
         }
         if (f.Type == 'D')
         {
-            string date = value.Length == 0 ? "        " : DateTime.TryParseExact(value, ["dd/MM/yyyy", "d/M/yyyy", "yyyy-MM-dd", "yyyyMMdd"], CultureInfo.GetCultureInfo("pt-BR"), DateTimeStyles.None, out var parsed) ? parsed.ToString("yyyyMMdd") : throw new InvalidDataException($"Data inválida em {f.Name}. Use DD/MM/AAAA.");
+            string date = value.Length == 0 ? "        " : TryParseDbfDate(value, out var parsed) ? parsed.ToString("yyyyMMdd", CultureInfo.InvariantCulture) : throw new InvalidDataException($"Data inválida em {f.Name}: '{value}'. Use DD/MM/AAAA.");
             return Encoding.ASCII.GetBytes(date);
         }
         if (f.Type == 'L') return Encoding.ASCII.GetBytes(value.Length == 0 ? "?" : value.Equals("1") || value.Equals("true", StringComparison.OrdinalIgnoreCase) || value.Equals("T", StringComparison.OrdinalIgnoreCase) ? "T" : "F");
         throw new InvalidDataException($"O tipo de campo {f.Name} não permite edição.");
     }
+
+    private static bool TryParseDbfDate(string value, out DateTime parsed) =>
+        DateTime.TryParseExact(
+            value,
+            ["dd/MM/yyyy", "d/M/yyyy", "dd/M/yyyy", "d/MM/yyyy", "yyyy-MM-dd", "yyyyMMdd"],
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.None,
+            out parsed);
 }

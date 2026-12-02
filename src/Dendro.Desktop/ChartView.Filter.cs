@@ -70,10 +70,12 @@ internal sealed partial class ChartView
                 {
                     await ActivateSavedGraph(saved, plot);
                     if (config.Arr("excluded").Count == 0) return;
+                    var refitScope = HasFitsToRefresh() ? config.DeepClone().AsObject() : null;
                     PushUndo();
                     config["excluded"] = new JsonArray();
                     ClearFits();
                     await Generate();
+                    await RefitAfterPointChange(refitScope);
                 })));
                 browser.AddToolbarAction(Ui.AsyncIconButton("Selecionar linhas filtradas no gráfico",CommandIconKind.SelectRows,async()=>{
                     var rows=await Task.Run(()=>browser.ViewSourceRows().ToArray());plot.SelectRows(rows.Select(r=>ids[(int)r-2]));

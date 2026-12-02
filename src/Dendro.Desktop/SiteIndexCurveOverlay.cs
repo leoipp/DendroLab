@@ -60,6 +60,17 @@ internal static class SiteIndexCurveOverlay
         chart["site_index_model"] = model.S("codigo");
         chart["site_index_reference_age"] = referenceAge;
         chart["site_index_deviation_percent"] = deviationPercent;
+        chart["site_index_guide"] = new JsonObject
+        {
+            ["code"] = model.S("codigo"),
+            ["name"] = model.S("name"),
+            ["source_y"] = model.S("source_y"),
+            ["formula"] = model.S("formula"),
+            ["coefficients"] = model["coefficients"]?.DeepClone(),
+            ["reference_age"] = model.N("reference_age"),
+            ["age_unit"] = unit,
+            ["year"] = model.N("ano"),
+        };
 
         double Evaluate(double age) => formula.Evaluate(symbol => symbol switch
         {

@@ -135,6 +135,8 @@ internal sealed class TaperApplicationView : DockPanel
         heading.Children.Add(Ui.Text($"Volume total acima do toco: {totalVol:N4} m³    ·    Volume aproveitável: {usableVol:N4} m³",13));
         heading.Children.Add(Ui.Text($"Seções aproveitadas: {accepted}    ·    Ajustadas pelo diâmetro mínimo: {adjustedCount}    ·    Descartadas: {discarded}",12));
         DockPanel.SetDock(heading,Dock.Top);root.Children.Add(heading);
+        var actions=new WrapPanel{Margin=new Thickness(12,0,12,6)};
+        DockPanel.SetDock(actions,Dock.Top);root.Children.Add(actions);
         var content=new Grid{Margin=new Thickness(12,0,12,12)};
         content.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1.45,GridUnitType.Star),MinHeight=300});
         content.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star),MinHeight=185});
@@ -143,6 +145,8 @@ internal sealed class TaperApplicationView : DockPanel
         var data=new DataTable();foreach(string col in new[]{"Seção","h inicial (m)","h final (m)","Comprimento (m)","d inicial (cm)","d final (cm)","Volume (m³)","Aproveitável","Ajustada por d mín."})data.Columns.Add(col);
         var culture=CultureInfo.GetCultureInfo("pt-BR");
         foreach(var s in sections)data.Rows.Add(s.Number,s.Start.ToString("0.0",culture),s.End.ToString("0.0",culture),(s.End-s.Start).ToString("0.0",culture),s.DStart.ToString("0.00",culture),s.DEnd.ToString("0.00",culture),s.Volume.ToString("0.0000",culture),s.Usable?"Sim":"Não",s.Adjusted?"Sim":"—");detail.ItemsSource=data.DefaultView;
+        actions.Children.Add(Ui.IconButton("Exportar tabela XLSX",CommandIconKind.Export,
+            ()=>_=owner.Execute(()=>TableGridExport.Export(owner,detail,"Resultado_de_taper.xlsx"))));
         detail.SelectionChanged+=(_,_)=>{if(detail.SelectedIndex>=0&&detail.SelectedIndex<sections.Length)drawing.SelectedSection=detail.SelectedIndex;};
         Grid.SetRow(detail,1);content.Children.Add(detail);root.Children.Add(content);return root;
     }

@@ -61,7 +61,11 @@ public static class FitDisplay
                 || fit.S("formula").Replace("x1", "x", StringComparison.Ordinal) == m.Formula
         );
         if (index >= 0)
-            return Colors[index % Colors.Length];
+        {
+            int objective = Array.FindIndex(RegressionEngine.Objectives, option => option.Id == fit.S("objective_id", "ols"));
+            int offset = objective <= 0 ? 0 : objective * 3;
+            return Colors[(index + offset) % Colors.Length];
+        }
         var hash = System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(
                 fit.S("model_id") + fit.S("model") + fit.S("formula")

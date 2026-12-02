@@ -6,20 +6,24 @@ namespace Dendro.Core.NeuralNetworks;
 /// <summary>Data-only protocol 4/5 reader. GLOBAL, REDUCE and BUILD stay inert; no Python runtime or callable is loaded.</summary>
 internal sealed class PickleValue(int kind)
 {
-    public int Kind { get; } = kind;
+    public int Kind { get; private set; } = kind;
     public double Number { get; set; }
     public byte[] Bytes { get; set; } = [];
     public string Text => Encoding.UTF8.GetString(Bytes);
     public List<PickleValue> Items { get; } = [];
     public PickleValue? Call { get; set; }
     public PickleValue? State { get; set; }
+    public byte[] ArrayBytes { get; private set; } = [];
+    public int[] ArrayShape { get; private set; } = [];
+    public int ArrayItemSize { get; private set; }
+    public string ArrayDtype { get; private set; } = "";
 
     public PickleValue? At(int index) =>
         Kind == 4 && index >= 0 && index < Items.Count ? Items[index] : null;
 
     public PickleValue? Get(string key)
     {
-        var v = Kind == 7 ? State : this;
+        var v = Kind is 7 or 10 ? State : this;
         if (v?.Kind != 5)
             return null;
         for (int i = 0; i + 1 < v.Items.Count; i += 2)
@@ -29,7 +33,42 @@ internal sealed class PickleValue(int kind)
     }
 
     public string ClassName => Call?.Items.Count == 2 ? Call.Items[1].Text : "";
-    public PickleValue? ArrayData => Kind == 7 ? State?.At(4) : null;
+    public PickleValue? ArrayData => Kind == 7 ? State?.At(4) : Kind == 10 ? this : null;
+
+    internal void ReadJoblibArray(BinaryReader reader)
+    {
+        var shape = Get("shape")?.Items ?? throw new InvalidDataException("Dimensão de array joblib ausente.");
+        ArrayShape = shape.Select(value => checked((int)value.Number)).ToArray();
+        if (ArrayShape.Length is < 1 or > 4 || ArrayShape.Any(value => value < 1))
+            throw new InvalidDataException("Dimensões de array joblib inválidas.");
+        long count = 1;
+        foreach (int dimension in ArrayShape) count = checked(count * dimension);
+        var dtype = Get("dtype");
+        ArrayDtype = dtype?.Items.FirstOrDefault()?.At(0)?.Text ?? "";
+        string baseType = ArrayDtype.TrimStart('<', '>', '=', '|');
+        int itemSize = 0;
+        bool parsedSize = baseType.Length > 1 && int.TryParse(baseType.AsSpan(1), out itemSize);
+        if (baseType.StartsWith('U') && parsedSize) itemSize = checked(itemSize * sizeof(int));
+        else if (baseType.StartsWith('S') && parsedSize) { }
+        else if (!parsedSize || itemSize is not (1 or 2 or 4 or 8 or 16 or 32 or 56 or 64))
+            throw new InvalidDataException($"Tipo de array joblib não suportado: {ArrayDtype}.");
+        if (itemSize <= 0 || itemSize > 4096) throw new InvalidDataException($"Tamanho de elemento joblib inválido: {ArrayDtype}.");
+        ArrayItemSize = itemSize;
+        int alignment = (int)(Get("numpy_array_alignment_bytes")?.Number ?? 0);
+        int padding = reader.ReadByte();
+        if (padding > 0)
+        {
+            if (alignment is < 1 or > 4096 || padding >= alignment)
+                throw new InvalidDataException("Alinhamento de array joblib inválido.");
+            reader.BaseStream.Seek(padding, SeekOrigin.Current);
+        }
+        long byteLength = checked(count * ArrayItemSize);
+        if (byteLength < 1 || byteLength > 512L * 1024 * 1024 || byteLength > reader.BaseStream.Length - reader.BaseStream.Position)
+            throw new InvalidDataException("Array joblib ausente ou acima do limite de 512 MB.");
+        ArrayBytes = reader.ReadBytes(checked((int)byteLength));
+        if (ArrayBytes.Length != byteLength) throw new InvalidDataException("Array joblib truncado.");
+        Kind = 10;
+    }
 
     public string[] Strings() =>
         Items
@@ -62,7 +101,11 @@ internal sealed class PickleValue(int kind)
 
 internal static class PickleData
 {
-    public static PickleValue Read(byte[] bytes)
+    public static PickleValue Read(byte[] bytes) => Read(bytes, false);
+
+    public static PickleValue ReadJoblib(byte[] bytes) => Read(bytes, true);
+
+    private static PickleValue Read(byte[] bytes, bool joblibArrays)
     {
         if (bytes.Length is < 2 or > 16777216)
             throw new InvalidDataException("Pré-processamento vazio ou acima do limite.");
@@ -223,6 +266,8 @@ internal static class PickleData
                 case (byte)'b':
                     b = Pop();
                     stack[^1].State = b;
+                    if (joblibArrays && stack[^1].ClassName == "NumpyArrayWrapper")
+                        stack[^1].ReadJoblibArray(reader);
                     break;
                 case 0x85:
                 case 0x86:

@@ -28,6 +28,8 @@ public static class ChartExport
         var summary = new DataTable([
             "Estrato",
             "Modelo",
+            "Função_objetivo",
+            "Expoente_p",
             "Fronteira",
             "Fórmula",
             "N",
@@ -38,6 +40,8 @@ public static class ChartExport
             "R2",
             "R2_ajustado",
             "RMSE",
+            "MAE",
+            "Bias",
             "AIC",
             "BIC",
             "Status",
@@ -77,11 +81,26 @@ public static class ChartExport
                 removed.Set(0, cols + 5 + m * 2, $"RES_ABS_M{m + 1}");
                 var formula = new Formula(
                     fit.S("formula"),
-                    ["b0", "b1", "b2", "b3", "x", "x1", "t"]
+                    ["b0", "b1", "b2", "b3", "x", "x1", "x2", "x3", "t"]
                 );
-                double pred = formula.Evaluate(s => s is "x" or "x1" or "t" ? point.X : fit.N(s));
+                double EvaluateAt(double age) => formula.Evaluate(s => s switch
+                {
+                    "x" or "x1" or "t" => age,
+                    "x2" => point.Input(1),
+                    "x3" => point.Input(2),
+                    _ => fit.N(s),
+                });
+                double predicted = EvaluateAt(point.X);
+                double observed = point.Y;
+                if (fit.S("objective_id") == "projection")
+                {
+                    double initial = EvaluateAt(point.X), future = EvaluateAt(point.ProjectionI2);
+                    predicted = initial > 0 ? point.ProjectionY1 * future / initial : double.NaN;
+                    observed = point.ProjectionY2;
+                }
+                double pred = predicted;
                 table.Set(row, cols + 4 + m * 2, pred);
-                table.Set(row, cols + 5 + m * 2, point.Y - pred);
+                table.Set(row, cols + 5 + m * 2, observed - pred);
             }
         }
         foreach (var fit in fits)
@@ -89,6 +108,8 @@ public static class ChartExport
             summary.Add(
                 fit.S("group"),
                 fit.S("model"),
+                fit.S("objective_name", "MQO"),
+                fit.N("weight_exponent", double.NaN),
                 Side((int)fit.N("frontier")),
                 fit.S("formula"),
                 fit.N("n"),
@@ -99,6 +120,8 @@ public static class ChartExport
                 fit.N("r2", double.NaN),
                 fit.N("adj", double.NaN),
                 fit.N("rmse", double.NaN),
+                fit.N("mae", double.NaN),
+                fit.N("bias", double.NaN),
                 fit.N("aic", double.NaN),
                 fit.N("bic", double.NaN),
                 fit.S("status"),

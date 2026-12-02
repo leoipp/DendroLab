@@ -7,10 +7,12 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -36,6 +38,13 @@ internal sealed record GisBasemapSource(string Id, string Name, string? TileUrl,
 internal sealed record GisRasterLayer(string Path, string Name, BitmapSource Image, Rect Extent)
 {
     internal bool Visible { get; set; } = true;
+}
+
+internal sealed record GeoTiffMetadata(int Width, int Height, int Bands, int Epsg, double XMin, double YMin,
+    double CellWidth, double CellHeight, float NoData)
+{
+    internal double Right => XMin + Width * CellWidth;
+    internal double Top => YMin + Height * CellHeight;
 }
 
 internal sealed class GisLayer
@@ -81,8 +90,10 @@ internal sealed class GisView : DockPanel, IDisposable
     private readonly GisMapCanvas map = new();
     private readonly List<GisLayer> layers = new();
     private readonly List<GisRasterLayer> rasters = new();
+    private readonly Popup identifyPopup = new() { StaysOpen = false, AllowsTransparency = true, Placement = System.Windows.Controls.Primitives.PlacementMode.RelativePoint };
     private bool disposed;
     internal IReadOnlyList<GisLayer> VectorLayers => layers;
+    internal bool IdentifyMode => map.IdentifyMode;
 
     internal GisView(ProjectSession session) : this(session,
         session.Files.Where(path => Path.GetExtension(path).Equals(".shp", StringComparison.OrdinalIgnoreCase) || IsSupportedRaster(path)).ToArray(),
@@ -93,6 +104,7 @@ internal sealed class GisView : DockPanel, IDisposable
         this.session = session;
         this.layerPaths = layerPaths;
         Background = Brushes.White;
+        map.IdentifyRequested += IdentifyAt;
         map.BasemapSource = source;
         var mapHost = new Grid();
         mapHost.Children.Add(map);
@@ -114,6 +126,64 @@ internal sealed class GisView : DockPanel, IDisposable
         Children.Add(mapHost);
     }
 
+    internal void ToggleIdentifyMode()
+    {
+        map.IdentifyMode = !map.IdentifyMode;
+        identifyPopup.IsOpen = false;
+    }
+
+    private async void IdentifyAt(Point screenPoint)
+    {
+        identifyPopup.IsOpen = false;
+        Point worldPoint = map.WorldAt(screenPoint);
+        var activeRasters = rasters.Where(raster => raster.Visible
+            && Path.GetExtension(raster.Path) is string extension
+            && (extension.Equals(".tif", StringComparison.OrdinalIgnoreCase)
+                || extension.Equals(".tiff", StringComparison.OrdinalIgnoreCase)
+                || extension.Equals(".asc", StringComparison.OrdinalIgnoreCase)))
+            .Select(raster => (raster.Name, raster.Path, EpsgOverride: RasterEpsgOverride(raster.Path)))
+            .ToArray();
+        var values = await Task.Run(() => activeRasters.Select(raster =>
+        {
+            try { return (raster.Name, Value: GeoTiffReader.SampleNumericRaster(raster.Path, worldPoint, raster.EpsgOverride)); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                or NotSupportedException or OverflowException or ArgumentException)
+            { return (raster.Name, Value: "não foi possível ler: " + ex.Message); }
+        }).ToArray());
+        if (disposed) return;
+
+        var content = new StackPanel { MinWidth = 210, MaxWidth = 420, Margin = new Thickness(12) };
+        content.Children.Add(Ui.Text("Identificação do pixel", 15));
+        content.Children.Add(Ui.Text($"Coordenada do mapa (EPSG:3857): X {worldPoint.X:0.###} · Y {worldPoint.Y:0.###}", 11));
+        if (values.Length == 0)
+            content.Children.Add(Ui.Text("Não há rasters numéricos visíveis neste mapa."));
+        else
+            foreach (var sample in values)
+            {
+                content.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromRgb(226, 232, 240)), Margin = new Thickness(0, 7, 0, 5) });
+                content.Children.Add(Ui.Text(sample.Name, 12));
+                content.Children.Add(Ui.Text(sample.Value, 12));
+            }
+        identifyPopup.Child = new Border
+        {
+            Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(148, 163, 184)), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6), Child = content,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 12, ShadowDepth = 3, Opacity = 0.22 },
+        };
+        identifyPopup.PlacementTarget = map;
+        identifyPopup.HorizontalOffset = screenPoint.X + 8;
+        identifyPopup.VerticalOffset = screenPoint.Y + 8;
+        identifyPopup.IsOpen = true;
+    }
+
+    private int RasterEpsgOverride(string resolvedPath)
+    {
+        foreach (var pair in session.Meta.Obj("gis_layer_epsg"))
+            if (string.Equals(session.Resolve(pair.Key), resolvedPath, StringComparison.OrdinalIgnoreCase)
+                && pair.Value is JsonValue value && value.TryGetValue<int>(out int epsg)) return epsg;
+        return 0;
+    }
+
     internal async Task Initialize(string? selectedVector = null)
     {
         var paths = layerPaths.Where(path => session.Files.Contains(path, StringComparer.OrdinalIgnoreCase)).ToArray();
@@ -130,7 +200,8 @@ internal sealed class GisView : DockPanel, IDisposable
             try
             {
                 int epsg = session.Meta.Obj("gis_layer_epsg")[path]?.GetValue<int>() ?? 0;
-                return (Layer: GeoTiffReader.Read(session.Resolve(path), session.ContentName(path), epsg), Error: (string?)null);
+                RasterDisplayStyle rasterStyle = RasterDisplayStyleStore.Load(session, path);
+                return (Layer: GeoTiffReader.Read(session.Resolve(path), session.ContentName(path), epsg, rasterStyle), Error: (string?)null);
             }
             catch (System.Runtime.InteropServices.ExternalException)
             { return (Layer: (GisRasterLayer?)null, Error: $"{session.ContentName(path)}: o TIFF não pôde ser decodificado e foi ignorado. Remova a camada antiga e gere novamente a imagem de satélite."); }
@@ -162,7 +233,7 @@ internal sealed class GisView : DockPanel, IDisposable
         }
         foreach (var raster in rasters)
             raster.Visible = LayerIsVisible(raster.Path);
-        map.SetLayers(layers, rasters);
+        map.SetLayers(layers, rasters, paths.Select(session.Resolve).ToArray());
         var failures = loadedVectors.Where(result => result.Error != null).Select(result => result.Error!)
             .Concat(loadedRasters.Where(result => result.Error != null).Select(result => result.Error!)).ToArray();
         var warnings = layers.SelectMany(layer => new[] { layer.Warning, layer.CategoryWarning }.Where(w => w != null).Select(w => layer.Name + ": " + w)).ToArray();
@@ -215,6 +286,20 @@ internal sealed class GisView : DockPanel, IDisposable
         map.InvalidateVisual();
     }
 
+    internal async Task RefreshRasterStyle(string path)
+    {
+        string resolved = session.Resolve(path);
+        int index = rasters.FindIndex(layer => string.Equals(layer.Path, resolved, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) return;
+        GisRasterLayer previous = rasters[index];
+        int epsg = RasterEpsgOverride(resolved);
+        RasterDisplayStyle style = RasterDisplayStyleStore.Load(session, path);
+        GisRasterLayer updated = await Task.Run(() => GeoTiffReader.Read(resolved, previous.Name, epsg, style));
+        updated.Visible = previous.Visible;
+        rasters[index] = updated;
+        map.SetLayers(layers, rasters, layerPaths.Select(session.Resolve).ToArray());
+    }
+
     internal bool HasLayer(string path) => layers.Any(layer => string.Equals(layer.Path, path, StringComparison.OrdinalIgnoreCase))
         || rasters.Any(layer => string.Equals(layer.Path, path, StringComparison.OrdinalIgnoreCase));
 
@@ -249,16 +334,24 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
     private readonly CancellationTokenSource cancellation = new();
     private IReadOnlyList<GisLayer> layers = Array.Empty<GisLayer>();
     private IReadOnlyList<GisRasterLayer> rasters = Array.Empty<GisRasterLayer>();
+    private IReadOnlyList<string> layerOrder = Array.Empty<string>();
     private Point center;
     private double zoom = 4;
     private Point dragOrigin;
     private Point dragCenter;
     private bool dragging;
+    private bool identifyMode;
     private bool hasCenter;
     private bool disposed;
     private GisBasemapSource basemapSource = GisBasemapSource.Available[0];
     private readonly record struct GeometryKey(GisLayer Layer,int Feature,int Lod);
     internal GisBasemapSource BasemapSource { get => basemapSource; set { basemapSource = value; InvalidateVisual(); } }
+    internal bool IdentifyMode
+    {
+        get => identifyMode;
+        set { identifyMode = value; Cursor = value ? Cursors.Cross : Cursors.SizeAll; }
+    }
+    internal event Action<Point>? IdentifyRequested;
     internal bool ShowBasemap
     {
         get => BasemapSource.TileUrl != null;
@@ -278,8 +371,18 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
             geometryCache.Clear();
             InvalidateVisual();
         };
+        Point identifyOrigin = default;
+        bool identifyPressed = false;
         MouseLeftButtonDown += (_, e) =>
         {
+            if (IdentifyMode)
+            {
+                identifyPressed = true;
+                identifyOrigin = e.GetPosition(this);
+                CaptureMouse();
+                e.Handled = true;
+                return;
+            }
             dragging = true;
             dragOrigin = e.GetPosition(this);
             dragCenter = center;
@@ -288,14 +391,27 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
         };
         MouseMove += (_, e) =>
         {
+            if (identifyPressed) return;
             if (!dragging) return;
             Point p = e.GetPosition(this);
             double scale = PixelScale(zoom);
             center = new Point(dragCenter.X - (p.X - dragOrigin.X) / scale, dragCenter.Y + (p.Y - dragOrigin.Y) / scale);
             InvalidateVisual();
         };
-        MouseLeftButtonUp += (_, _) => { dragging = false; ReleaseMouseCapture(); };
-        MouseLeave += (_, _) => { if (!dragging) Cursor = Cursors.Arrow; };
+        MouseLeftButtonUp += (_, e) =>
+        {
+            if (identifyPressed)
+            {
+                identifyPressed = false;
+                Point position = e.GetPosition(this);
+                ReleaseMouseCapture();
+                if ((position - identifyOrigin).Length <= 6) IdentifyRequested?.Invoke(position);
+                e.Handled = true;
+                return;
+            }
+            dragging = false; ReleaseMouseCapture();
+        };
+        MouseLeave += (_, _) => { if (!dragging) Cursor = IdentifyMode ? Cursors.Cross : Cursors.Arrow; };
     }
 
     private static HttpClient CreateHttpClient()
@@ -305,8 +421,17 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
         return client;
     }
 
+    internal void SetLayers(IReadOnlyList<GisLayer> value, IReadOnlyList<GisRasterLayer> rasterLayers, IReadOnlyList<string> orderedPaths)
+    { layers = value; rasters = rasterLayers; layerOrder = orderedPaths; geometryCache.Clear(); geometryPending.Clear(); InvalidateVisual(); }
     internal void SetLayers(IReadOnlyList<GisLayer> value, IReadOnlyList<GisRasterLayer> rasterLayers)
-    { layers = value; rasters = rasterLayers; geometryCache.Clear(); geometryPending.Clear(); InvalidateVisual(); }
+        => SetLayers(value, rasterLayers, value.Select(layer => layer.Path).Concat(rasterLayers.Select(layer => layer.Path)).ToArray());
+
+    internal Point WorldAt(Point screen)
+    {
+        double scale = PixelScale(zoom);
+        return new Point(center.X + (screen.X - ActualWidth / 2) / scale,
+            center.Y - (screen.Y - ActualHeight / 2) / scale);
+    }
 
     internal void Fit(IReadOnlyList<Rect> visible)
     {
@@ -336,24 +461,47 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
         dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(235, 241, 246)), null, viewport);
         if (!hasCenter || ActualWidth <= 0 || ActualHeight <= 0) return;
         if (ShowBasemap) DrawTiles(dc);
-        DrawRasters(dc);
-        DrawLayers(dc);
+        // Contents is ordered from top to bottom. Paint in reverse so the first
+        // visible entry is the last one drawn and therefore stays on top.
+        foreach (string path in layerOrder.Reverse())
+        {
+            if (rasters.Any(raster => string.Equals(raster.Path, path, StringComparison.OrdinalIgnoreCase)))
+                DrawRasters(dc, path);
+            else
+                DrawLayers(dc, path);
+        }
+        int lod = (int)Math.Round(zoom * 2);
+        var visibleGeometries = new HashSet<GeometryKey>();
+        foreach (string path in layerOrder)
+        {
+            var layer = layers.FirstOrDefault(item => string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase));
+            if (layer == null || !layer.Visible) continue;
+            foreach (int featureIndex in layer.Query(new Rect(center.X - ActualWidth / (2 * PixelScale(zoom)), center.Y - ActualHeight / (2 * PixelScale(zoom)), ActualWidth / PixelScale(zoom), ActualHeight / PixelScale(zoom))))
+                if (layer.Features[featureIndex].Type is not (1 or 8)) visibleGeometries.Add(new GeometryKey(layer, featureIndex, lod));
+        }
+        foreach (var key in geometryCache.Keys.Where(key => key.Lod != lod || !visibleGeometries.Contains(key)).ToArray()) geometryCache.Remove(key);
     }
 
-    private void DrawRasters(DrawingContext dc)
+    private void DrawRasters(DrawingContext dc, string path)
     {
         double scale = PixelScale(zoom);
-        foreach (var raster in rasters)
+        var group = new DrawingGroup();
+        RenderOptions.SetBitmapScalingMode(group, BitmapScalingMode.NearestNeighbor);
+        using (DrawingContext rasterContext = group.Open())
         {
-            if (!raster.Visible) continue;
-            // World Y increases northward, while Rect.Top is the smaller Y value.
-            // Screen coordinates increase downward, so the raster's top edge is Rect.Bottom.
-            Point upperLeft = Screen(new Point(raster.Extent.Left, raster.Extent.Bottom), scale);
-            Point lowerRight = Screen(new Point(raster.Extent.Right, raster.Extent.Top), scale);
-            if (lowerRight.X <= 0 || upperLeft.X >= ActualWidth || lowerRight.Y <= 0 || upperLeft.Y >= ActualHeight)
-                continue;
-            dc.DrawImage(raster.Image, new Rect(upperLeft, lowerRight));
+            foreach (var raster in rasters)
+            {
+                if (!raster.Visible || !string.Equals(raster.Path, path, StringComparison.OrdinalIgnoreCase)) continue;
+                // World Y increases northward, while Rect.Top is the smaller Y value.
+                // Screen coordinates increase downward, so the raster's top edge is Rect.Bottom.
+                Point upperLeft = Screen(new Point(raster.Extent.Left, raster.Extent.Bottom), scale);
+                Point lowerRight = Screen(new Point(raster.Extent.Right, raster.Extent.Top), scale);
+                if (lowerRight.X <= 0 || upperLeft.X >= ActualWidth || lowerRight.Y <= 0 || upperLeft.Y >= ActualHeight)
+                    continue;
+                rasterContext.DrawImage(raster.Image, new Rect(upperLeft, lowerRight));
+            }
         }
+        dc.DrawDrawing(group);
     }
 
     private void DrawTiles(DrawingContext dc)
@@ -464,16 +612,15 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
         });
     }
 
-    private void DrawLayers(DrawingContext dc)
+    private void DrawLayers(DrawingContext dc, string path)
     {
         double scale = PixelScale(zoom);
         var viewportWorld=new Rect(center.X-ActualWidth/(2*scale),center.Y-ActualHeight/(2*scale),ActualWidth/scale,ActualHeight/scale);
         int lod=(int)Math.Round(zoom*2);
-        var visibleGeometries=new HashSet<GeometryKey>();
         var matrix = new Matrix(scale, 0, 0, -scale, ActualWidth / 2 - center.X * scale, ActualHeight / 2 + center.Y * scale);
         for (int li = 0; li < layers.Count; li++)
         {
-            var layer = layers[li]; if (!layer.Visible) continue;
+            var layer = layers[li]; if (!layer.Visible || !string.Equals(layer.Path, path, StringComparison.OrdinalIgnoreCase)) continue;
             var style = layer.Symbology ?? VectorSymbology.Default(li);
             var symbols = new Dictionary<(string Key, bool Line), (VectorSymbology Style, Brush? Fill, Pen? Pen)?>();
             (VectorSymbology Style, Brush? Fill, Pen? Pen)? Symbol(GisFeature feature)
@@ -518,7 +665,7 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
             {
                 var feature = layer.Features[fi];
                 if (feature.Type is 1 or 8) continue;
-                var key=new GeometryKey(layer,fi,lod);visibleGeometries.Add(key);
+                var key=new GeometryKey(layer,fi,lod);
                 var item = Symbol(feature); if (item == null) continue;
                 if(!geometryCache.TryGetValue(key,out var geometry))
                 {
@@ -529,7 +676,6 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
             }
             dc.Pop();
         }
-        foreach(var key in geometryCache.Keys.Where(key=>key.Lod!=lod||!visibleGeometries.Contains(key)).ToArray())geometryCache.Remove(key);
     }
 
     internal static Brush SamplingPointBrush(int round) => round switch
@@ -644,10 +790,10 @@ internal static class GeoTiffReader
     private const double Flattening = 1d / 298.257223563d;
     private const double Scale = 0.9996d;
 
-    internal static GisRasterLayer Read(string path, string name, int epsgOverride = 0)
+    internal static GisRasterLayer Read(string path, string name, int epsgOverride = 0, RasterDisplayStyle? rasterStyle = null)
     {
         if (Path.GetExtension(path).Equals(".asc", StringComparison.OrdinalIgnoreCase))
-            return AsciiGridGeoTiff.ReadLayer(path, name, epsgOverride);
+            return AsciiGridGeoTiff.ReadLayer(path, name, epsgOverride, rasterStyle);
         BitmapSource image;
         double[] pixelScale, tiepoint;
         int epsg;
@@ -679,7 +825,7 @@ internal static class GeoTiffReader
             if (imageWidth < 1 || imageHeight < 1 || (ulong)imageWidth * imageHeight > 180_000_000)
                 throw new InvalidDataException("A imagem raster excede o limite de 180 megapixels ou não informa dimensões válidas.");
             image = DecodeUncompressedRgba(path, tags, (int)imageWidth, (int)imageHeight)
-                ?? DecodeFloatGray(path, tags, (int)imageWidth, (int)imageHeight)
+                ?? DecodeFloatGray(path, tags, (int)imageWidth, (int)imageHeight, epsgOverride, rasterStyle)
                 ?? DecodeWithWpf(path);
             pixelScale = Doubles(tags, 33550);
             tiepoint = Doubles(tags, 33922);
@@ -687,6 +833,7 @@ internal static class GeoTiffReader
                 throw new NotSupportedException("O TIFF não contém georreferenciamento GeoTIFF (escala e ponto de amarração).");
             double[] keys = Shorts(tags, 34735).Select(value => (double)value).ToArray();
             epsg = GeoEpsg(keys);
+            if (epsg == 0) epsg = epsgOverride;
             if (epsg == 0) throw new NotSupportedException("Não foi possível identificar o sistema de coordenadas do GeoTIFF.");
         }
 
@@ -704,7 +851,7 @@ internal static class GeoTiffReader
         return new GisRasterLayer(path, name, image, extent);
     }
 
-    internal static (AsciiGrid Grid, int Epsg) ReadNumericRaster(string path, int epsgOverride = 0)
+    internal static (AsciiGrid Grid, int Epsg) ReadNumericRaster(string path, int epsgOverride = 0, bool allowMissingCrs = false)
     {
         if (Path.GetExtension(path).Equals(".asc", StringComparison.OrdinalIgnoreCase))
             return (AsciiGridGeoTiff.Read(path), epsgOverride > 0 ? epsgOverride : throw new InvalidDataException("O raster ASCII não informa EPSG."));
@@ -726,14 +873,14 @@ internal static class GeoTiffReader
         bool byteRgb = bits.All(value => value == 8) && (sampleFormat.Length == 0 || sampleFormat.Length == bands && sampleFormat.All(value => value == 1));
         if (!float32 && !byteRgb) throw new NotSupportedException("O recorte aceita amostras float32 ou RGB/RGBA de 8 bits, sem compressão.");
         uint predictor = UInts(tags, 317).FirstOrDefault(1u);
-        if (float32 && predictor != 1 || byteRgb && predictor is not (1 or 2))
+        if (float32 && predictor is not (1 or 3) || byteRgb && predictor is not (1 or 2))
             throw new NotSupportedException("O Predictor deste GeoTIFF ainda não é suportado.");
         double[] scale = Doubles(tags, 33550), tie = Doubles(tags, 33922);
         if (scale.Length < 2 || tie.Length < 6 || tie[0] != 0 || tie[1] != 0 || scale[0] <= 0 || scale[1] <= 0)
             throw new NotSupportedException("O GeoTIFF precisa usar grade norte-sul regular com georreferenciamento PixelScale/Tiepoint.");
         int epsg = GeoEpsg(Shorts(tags, 34735).Select(value => (double)value).ToArray());
         if (epsg == 0) epsg = epsgOverride;
-        if (epsg == 0) throw new NotSupportedException("O GeoTIFF não informa um EPSG reconhecido.");
+        if (epsg == 0 && !allowMissingCrs) throw new NotSupportedException("O GeoTIFF não informa um EPSG reconhecido.");
         float nodata = float.NaN;
         if (tags.TryGetValue(42113, out var noDataTag) && noDataTag.Type == 2
             && float.TryParse(Encoding.ASCII.GetString(noDataTag.Data).TrimEnd('\0'), NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed)) nodata = parsed;
@@ -758,6 +905,7 @@ internal static class GeoTiffReader
                 _ => throw new NotSupportedException("Compressão GeoTIFF não suportada."),
             };
             if (bytes.Length != length) throw new InvalidDataException("O tamanho descompactado da faixa GeoTIFF é inválido.");
+            if (float32 && predictor == 3) DecodeTiffFloatPredictor3(bytes, width, bands, stripRows);
             if (byteRgb && predictor == 2)
                 for (int scan = 0; scan < stripRows; scan++)
                 for (int pixel = 1; pixel < width; pixel++)
@@ -774,6 +922,76 @@ internal static class GeoTiffReader
         }
         double xMin = tie[3], yTop = tie[4];
         return (new AsciiGrid(width, height, xMin, yTop - height * scale[1], scale[0], scale[1], nodata, values, bands), epsg);
+    }
+
+    internal static string SampleNumericRaster(string path, Point worldPoint, int epsgOverride = 0)
+    {
+        var (grid, epsg) = ReadNumericRaster(path, epsgOverride);
+        Point coordinate = FromWorld(worldPoint, epsg);
+        int column = (int)Math.Floor((coordinate.X - grid.XMin) / grid.CellWidth);
+        int row = (int)Math.Floor((grid.YMin + grid.Height * grid.CellHeight - coordinate.Y) / grid.CellHeight);
+        if (column < 0 || column >= grid.Width || row < 0 || row >= grid.Height) return "Fora da extensão do raster.";
+        int pixel = (row * grid.Width + column) * grid.Bands;
+        var parts = new string[grid.Bands];
+        for (int band = 0; band < grid.Bands; band++)
+        {
+            float value = grid.Values[pixel + band];
+            bool noData = !float.IsFinite(value) || (!double.IsNaN(grid.NoData) && value == (float)grid.NoData);
+            parts[band] = $"Banda {band + 1}: {(noData ? "NoData" : value.ToString("0.######", CultureInfo.InvariantCulture))}";
+        }
+        return $"Pixel ({column + 1}, {row + 1}) · " + string.Join(" · ", parts);
+    }
+
+    internal static GeoTiffMetadata ReadNumericRasterMetadata(string path, int epsgOverride = 0, bool allowMissingCrs = false)
+    {
+        var tags = ReadTags(path);
+        int width = checked((int)UInts(tags, 256).FirstOrDefault()), height = checked((int)UInts(tags, 257).FirstOrDefault());
+        if (width < 1 || height < 1 || (long)width * height > 40_000_000)
+            throw new InvalidDataException("O mosaico aceita GeoTIFFs de até 40 milhões de células por arquivo.");
+        int bands = checked((int)UInts(tags, 277).FirstOrDefault());
+        uint photometric = UInts(tags, 262).FirstOrDefault(); ushort[] bits = Shorts(tags, 258), sampleFormat = Shorts(tags, 339);
+        uint compression = UInts(tags, 259).FirstOrDefault(), predictor = UInts(tags, 317).FirstOrDefault(1u);
+        if ((long)width * height * bands > 40_000_000 || compression is not (1 or 5 or 8 or 32946 or 32773)
+            || UInts(tags, 284).FirstOrDefault() != 1 || bands is not (1 or 3 or 4) || bits.Length != bands
+            || (bands == 1 ? photometric != 1 : photometric != 2))
+            throw new NotSupportedException("O mosaico aceita GeoTIFF float32 de uma banda ou RGB/RGBA uint8, com compressão sem compressão, LZW, Deflate ou PackBits.");
+        bool float32 = bits.All(value => value == 32) && sampleFormat.Length == bands && sampleFormat.All(value => value == 3);
+        bool byteRgb = bits.All(value => value == 8) && (sampleFormat.Length == 0 || sampleFormat.Length == bands && sampleFormat.All(value => value == 1));
+        if (!float32 && !byteRgb) throw new NotSupportedException("O mosaico aceita apenas amostras float32 ou RGB/RGBA uint8.");
+        if (float32 && predictor is not (1 or 3) || byteRgb && predictor is not (1 or 2)) throw new NotSupportedException("O Predictor deste GeoTIFF ainda não é suportado.");
+        double[] scale = Doubles(tags, 33550), tie = Doubles(tags, 33922);
+        if (scale.Length < 2 || tie.Length < 6 || tie[0] != 0 || tie[1] != 0 || scale[0] <= 0 || scale[1] <= 0)
+            throw new NotSupportedException("O GeoTIFF precisa usar grade norte-sul regular, sem rotação.");
+        double xMin = tie[3], yTop = tie[4], yMin = yTop - height * scale[1];
+        if (!double.IsFinite(xMin) || !double.IsFinite(yMin) || !double.IsFinite(xMin + width * scale[0]) || !double.IsFinite(yTop))
+            throw new InvalidDataException("A extensão geográfica do GeoTIFF é inválida.");
+        int epsg = GeoEpsg(Shorts(tags, 34735).Select(value => (double)value).ToArray());
+        if (epsg == 0) epsg = epsgOverride;
+        if (epsg == 0 && !allowMissingCrs) throw new NotSupportedException("O GeoTIFF não informa um EPSG reconhecido.");
+        float nodata = float.NaN;
+        if (tags.TryGetValue(42113, out var nodataTag) && nodataTag.Type == 2
+            && float.TryParse(Encoding.ASCII.GetString(nodataTag.Data).TrimEnd('\0'), NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed)) nodata = parsed;
+        return new(width, height, bands, epsg, xMin, yMin, scale[0], scale[1], nodata);
+    }
+
+    private static void DecodeTiffFloatPredictor3(byte[] bytes, int width, int bands, int rows)
+    {
+        int rowSamples = checked(width * bands), rowBytes = checked(rowSamples * sizeof(float));
+        var shuffled = new byte[rowBytes];
+        for (int rowIndex = 0; rowIndex < rows; rowIndex++)
+        {
+            Span<byte> row = bytes.AsSpan(rowIndex * rowBytes, rowBytes);
+            for (int plane = 0; plane < sizeof(float); plane++)
+            {
+                int offset = plane * rowSamples;
+                for (int sample = bands; sample < rowSamples; sample++)
+                    row[offset + sample] = unchecked((byte)(row[offset + sample] + row[offset + sample - bands]));
+            }
+            row.CopyTo(shuffled);
+            for (int sample = 0; sample < rowSamples; sample++)
+                for (int plane = 0; plane < sizeof(float); plane++)
+                    row[sample * sizeof(float) + plane] = shuffled[plane * rowSamples + sample];
+        }
     }
 
     private static byte[] InflateTiffStrip(byte[] compressed, int expectedLength, bool zlib)
@@ -949,15 +1167,15 @@ internal static class GeoTiffReader
         return image;
     }
 
-    private static BitmapSource? DecodeFloatGray(string path, Dictionary<ushort, Tag> tags, int width, int height)
+    private static BitmapSource? DecodeFloatGray(string path, Dictionary<ushort, Tag> tags, int width, int height,
+        int epsgOverride, RasterDisplayStyle? rasterStyle)
     {
         if ((long)width * height > 40_000_000) return null;
         int bands = checked((int)UInts(tags, 277).FirstOrDefault());
         ushort[] bits = Shorts(tags, 258), sampleFormat = Shorts(tags, 339);
-        if (UInts(tags, 259).FirstOrDefault() != 1 || UInts(tags, 284).FirstOrDefault() != 1
-            || bands is not (1 or 3 or 4) || bits.Length != bands || bits.Any(value => value != 32)
-            || sampleFormat.Length != bands || sampleFormat.Any(value => value != 3)) return null;
-        return AsciiGridGeoTiff.Render(ReadNumericRaster(path).Grid);
+        if (UInts(tags, 284).FirstOrDefault() != 1 || bands != 1 || bits.Length != 1 || bits[0] != 32
+            || sampleFormat.Length != 1 || sampleFormat[0] != 3) return null;
+        return AsciiGridGeoTiff.Render(ReadNumericRaster(path, epsgOverride).Grid, rasterStyle);
     }
 
     private static double[] Doubles(Dictionary<ushort, Tag> tags, ushort id)
@@ -1008,7 +1226,7 @@ internal static class GeoTiffReader
     internal static Point ToWorld(Point coordinate, int epsg)
     {
         if (epsg == 3857 || epsg == 102100) return coordinate;
-        Point lonLat = epsg == 4326 ? coordinate : IsUtm(epsg) ? UTMToLonLat(coordinate, epsg) : throw new NotSupportedException($"Sistema de coordenadas EPSG:{epsg} não suportado. Use EPSG:4326, EPSG:3857 ou UTM WGS84.");
+        Point lonLat = epsg == 4326 ? coordinate : IsUtm(epsg) ? UTMToLonLat(coordinate, epsg) : throw new NotSupportedException($"Sistema de coordenadas EPSG:{epsg} não suportado. Use EPSG:4326, EPSG:3857, UTM WGS84 ou SIRGAS 2000 / UTM 18S–25S.");
         double lon = Math.Clamp(lonLat.X, -180, 180), lat = Math.Clamp(lonLat.Y, -85.05112878, 85.05112878) * Math.PI / 180;
         return new Point(SemiMajor * lon * Math.PI / 180, SemiMajor * Math.Log(Math.Tan(Math.PI / 4 + lat / 2)));
     }
@@ -1021,7 +1239,7 @@ internal static class GeoTiffReader
         if (epsg == 4326) return new Point(lon, lat);
         if (!IsUtm(epsg)) throw new NotSupportedException($"Sistema de coordenadas EPSG:{epsg} não suportado para recorte.");
         double phi = lat * Math.PI / 180, lambda = lon * Math.PI / 180;
-        int zone = epsg % 100; double lambda0 = (zone * 6 - 183) * Math.PI / 180;
+        int zone = UTMZone(epsg); double lambda0 = (zone * 6 - 183) * Math.PI / 180;
         double e2 = Flattening * (2 - Flattening), ep2 = e2 / (1 - e2), sin = Math.Sin(phi), cos = Math.Cos(phi), tan = Math.Tan(phi);
         double n = SemiMajor / Math.Sqrt(1 - e2 * sin * sin), t = tan * tan, c = ep2 * cos * cos, a = cos * (lambda - lambda0);
         double m = SemiMajor * ((1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256) * phi
@@ -1032,17 +1250,19 @@ internal static class GeoTiffReader
             + (5 - 18 * t + t * t + 72 * c - 58 * ep2) * Math.Pow(a, 5) / 120);
         double y = Scale * (m + n * tan * (a * a / 2 + (5 - t + 9 * c + 4 * c * c) * Math.Pow(a, 4) / 24
             + (61 - 58 * t + t * t + 600 * c - 330 * ep2) * Math.Pow(a, 6) / 720));
-        if (epsg >= 32700) y += 10000000;
+        if (IsSouthernUTM(epsg)) y += 10000000;
         return new Point(x, y);
     }
 
-    private static bool IsUtm(int epsg) => epsg is >= 32601 and <= 32660 or >= 32701 and <= 32760;
+    private static bool IsUtm(int epsg) => epsg is >= 32601 and <= 32660 or >= 32701 and <= 32760 or >= 31978 and <= 31985;
+    private static bool IsSouthernUTM(int epsg) => epsg is >= 32701 and <= 32760 or >= 31978 and <= 31985;
+    private static int UTMZone(int epsg) => epsg is >= 31978 and <= 31985 ? epsg - 31960 : epsg % 100;
 
     private static Point UTMToLonLat(Point point, int epsg)
     {
         double e2 = Flattening * (2 - Flattening), ep2 = e2 / (1 - e2);
-        int zone = epsg % 100;
-        double x = point.X - 500000, y = point.Y - (epsg >= 32700 ? 10000000 : 0);
+        int zone = UTMZone(epsg);
+        double x = point.X - 500000, y = point.Y - (IsSouthernUTM(epsg) ? 10000000 : 0);
         double m = y / Scale, mu = m / (SemiMajor * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256));
         double e1 = (1 - Math.Sqrt(1 - e2)) / (1 + Math.Sqrt(1 - e2));
         double phi1 = mu + (3 * e1 / 2 - 27 * Math.Pow(e1, 3) / 32) * Math.Sin(2 * mu)

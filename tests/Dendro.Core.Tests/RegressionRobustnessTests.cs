@@ -111,4 +111,37 @@ public sealed class RegressionRobustnessTests
         Assert.True(fits["expanded"].N("objective") <= fits["base"].N("objective") + 1e-8);
         Assert.True(fits["expanded"].N("r2") >= fits["base"].N("r2") - 1e-10);
     }
+
+    [Fact]
+    public void BatchFitUsesUnselectedNestedCatalogModelAsWarmStart()
+    {
+        var baseModel = new RegressionFamily("Chapman-Richards", "b0*(1-exp(-b1*x1))^b2", 3, "base", 1);
+        var expandedModel = new RegressionFamily("Chapman-Richards with site", "b0*(1-exp(-b1*exp(b3*x2)*x1))^b2", 4, "expanded", 2);
+        var data = new DataTable(["Age", "Site", "Volume"]);
+        for (int i = 0; i < 140; i++)
+        {
+            double age = 18 + i * .95;
+            double site = 12 + (i * 29 % 49);
+            double growthRate = .019 * Math.Exp(.006 * site);
+            double volume = 500 * Math.Pow(1 - Math.Exp(-growthRate * age), 1.9)
+                + Math.Sin(i * 1.71) * 18 + Math.Cos(i * .43) * 8;
+            data.Add(age, site, volume);
+        }
+        var chart = new JsonObject
+        {
+            ["x"] = "Age",
+            ["x_variables"] = new JsonArray("Age", "Site"),
+            ["y"] = "Volume",
+            ["fit_predictors"] = new JsonArray(2),
+            ["fit_model_ids"] = new JsonArray("expanded"),
+        };
+
+        var result = new RegressionEngine([expandedModel], [baseModel, expandedModel])
+            .Generate(data.Rows[0].Select(v => v?.ToString() ?? "").ToArray(), data.Rows.Skip(1), chart, -2);
+        var fit = Assert.Single(result.Chart["fits"]!.AsArray().OfType<JsonObject>());
+
+        Assert.True(fit.B("converged"));
+        Assert.Equal("CONVERGENTE", fit.S("diagnostic_status"));
+        Assert.True(fit.N("r2") > .9, $"Expected the unselected nested parent to help initialize the batch fit; got R² {fit.N("r2"):G8}.");
+    }
 }

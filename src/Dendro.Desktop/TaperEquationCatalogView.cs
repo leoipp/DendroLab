@@ -19,6 +19,7 @@ internal sealed class TaperEquationCatalogView : DockPanel
         foreach (var model in TaperAdjustment.Models)
             table.Rows.Add(model.Id, model.Name, model.Formula, string.Join(", ", model.Parameters));
         var grid = new DataGrid { AutoGenerateColumns = true, IsReadOnly = true, CanUserAddRows = false, ItemsSource = table.DefaultView };
+        DataGridClipboard.Attach(grid);
         Children.Add(grid);
     }
 }

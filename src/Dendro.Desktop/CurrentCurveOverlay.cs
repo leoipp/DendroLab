@@ -64,9 +64,11 @@ internal static class CurrentCurveOverlay
             string symbol = inputSymbols[index];
             if (symbol is "t" or "x" or "x1") continue;
             string fitMean = "x" + (index + 1) + "_mean";
-            double value = fit[fitMean] != null
-                ? fit.N(fitMean)
-                : fixedInputs?.N(symbol, double.NaN) ?? double.NaN;
+            // A saved curve's fixed value is its explicit reference. Use the fit
+            // mean only for legacy curves that have no fixed value saved.
+            double value = fixedInputs?[symbol] is not null
+                ? fixedInputs.N(symbol)
+                : fit[fitMean] != null ? fit.N(fitMean) : double.NaN;
             if (double.IsFinite(value)) inputValues[symbol] = value;
         }
         string unit = model.Value.S("unidade_idade", model.Value.S("age_unit"));

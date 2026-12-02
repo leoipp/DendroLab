@@ -39,14 +39,15 @@ internal readonly record struct InventoryKeyFingerprint(ulong A, ulong B, ulong 
 public sealed class InventoryIdentity
 {
     public static JsonObject Defaults() => new() { ["arvore"] = new JsonArray("talhao", "parcela", "cova", "fuste", "fila", "data_medicao"),
-        ["parcela"] = new JsonArray("talhao", "parcela", "data_medicao"), ["colunas_origem"] = new JsonArray("Fonte"), ["coluna_tipo_inventario"] = "" };
+        ["parcela"] = new JsonArray("talhao", "parcela", "data_medicao"), ["talhao"] = new JsonArray("talhao"),
+        ["lote"] = new JsonArray("lote"), ["colunas_origem"] = new JsonArray("Fonte"), ["coluna_tipo_inventario"] = "" };
     public static void Ensure(JsonObject cfg) => Configuration.ProjectStore.MergeDefaults(cfg.Obj("identificacao"), Defaults());
     public static void Validate(JsonObject cfg)
     {
         Ensure(cfg);
-        foreach (string key in new[] { "arvore", "parcela", "colunas_origem" })
+        foreach (string key in new[] { "arvore", "parcela", "talhao", "lote", "colunas_origem" })
         {
-            if (cfg.Obj("identificacao")[key] is not JsonArray fields || (key != "colunas_origem" && fields.Count == 0)
+            if (cfg.Obj("identificacao")[key] is not JsonArray fields || (!new[] { "colunas_origem", "lote" }.Contains(key) && fields.Count == 0)
                 || fields.Any(f => f is not JsonValue v || !v.TryGetValue<string>(out string? text) || string.IsNullOrWhiteSpace(text))
                 || fields.Select(f => f.Display()).Distinct(StringComparer.Ordinal).Count() != fields.Count)
                 throw new InvalidDataException($"Configure uma lista de colunas únicas para a identificação de {key}.");
@@ -58,7 +59,7 @@ public sealed class InventoryIdentity
     }
 
     private readonly DataTable input;
-    private readonly int[] treeColumns, plotColumns, originColumns;
+    private readonly int[] treeColumns, plotColumns, standColumns, lotColumns, originColumns;
     private readonly int dateColumn, typeColumn;
     private readonly string defaultType;
     private readonly Dictionary<(string Type, string Origin), InventoryContext> contexts = new();
@@ -81,6 +82,9 @@ public sealed class InventoryIdentity
         int[] Columns(string key) => cfg.Obj("identificacao").Arr(key).Select(f => input.Require(Resolve(f.Display()))).ToArray();
         treeColumns = requireTree ? Columns("arvore") : [];
         plotColumns = Columns("parcela");
+        standColumns = Columns("talhao");
+        lotColumns = cfg.Obj("identificacao").Arr("lote").Select(f => input.Column(Resolve(f.Display())))
+            .Where(index => index >= 0).ToArray();
         originColumns = cfg.Obj("identificacao").Arr("colunas_origem").Select(f => Resolve(f.Display())).Select(name =>
         {
             int index = input.Column(name);
@@ -137,6 +141,8 @@ public sealed class InventoryIdentity
     }
     internal InventoryKeyFingerprint TreeFingerprint(int row) => RawKey(row, treeColumns);
     public string TreeKey(int row) => TreeFingerprint(row).ToHexString();
+    public string StandKey(int row) => RawKey(row, standColumns).ToHexString();
+    public string LotKey(int row) => lotColumns.Length == 0 ? "" : RawKey(row, lotColumns).ToHexString();
     public string PlotKey(int row)
     {
         var key = RawKey(row, plotColumns);
@@ -152,7 +158,7 @@ public sealed class InventoryIdentity
     {
         if (!copiedColumns.TryGetValue(destination, out var mapping))
         {
-            mapping = treeColumns.Concat(plotColumns).Distinct().Select(c => (Source: c, Name: input.Text(0, c)))
+            mapping = treeColumns.Concat(plotColumns).Concat(standColumns).Concat(lotColumns).Distinct().Select(c => (Source: c, Name: input.Text(0, c)))
                 .Where(c => destination.Column(c.Name) < 0).Select(c => (c.Source, destination.Ensure(c.Name))).ToArray();
             copiedColumns[destination] = mapping;
         }

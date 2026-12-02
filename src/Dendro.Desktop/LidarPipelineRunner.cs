@@ -1,0 +1,213 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using Dendro.Core.Tabular;
+
+namespace Dendro.Desktop;
+
+internal sealed record LidarMetricPipelineOptions(double CellSize, int Epsg, LidarRasterFormat Format, int MinimumPoints, string Suffix);
+internal sealed record LidarPipelineOptions(string LastoolsPath, string WorkBase, string InputSubfolder, string[] Projects,
+    int Buffer, int NoiseStep, int IsolatedNeighbors, int DtmResolution, double TargetDensity, int GridResolution,
+    bool GenerateCubicMean, LidarMetricPipelineOptions CubicMean, bool GenerateStdDev, LidarMetricPipelineOptions StdDev,
+    bool ConvertAsciiToTiff, int TiffEpsg, bool MosaicTiffs, string[] MosaicSuffixes, RasterMosaicMethod MosaicMethod, int MosaicEpsgIfMissing);
+
+internal static class LidarPipelineRunner
+{
+    private static readonly string[] RequiredExecutables = ["lasinfo64.exe", "lastile64.exe", "lasnoise64.exe", "lasground_new64.exe", "las2dem64.exe", "lasthin64.exe", "lasgrid64.exe", "lascanopy64.exe", "las2txt64.exe"];
+
+    internal static async Task<bool> RunAsync(LidarPipelineOptions options, IProgress<string> log, IProgress<int> progress, CancellationToken token)
+    {
+        Validate(options);
+        int completed = 0, totalStages = options.Projects.Length * (11 + (options.GenerateCubicMean ? 1 : 0) + (options.GenerateStdDev ? 1 : 0) + (options.ConvertAsciiToTiff ? 1 : 0) + (options.MosaicTiffs ? 1 : 0));
+        int cores = Math.Max(1, Environment.ProcessorCount);
+        string lp = Path.GetFullPath(options.LastoolsPath), root = Path.GetFullPath(options.WorkBase);
+        bool allOk = true;
+        foreach (string project in options.Projects)
+        {
+            token.ThrowIfCancellationRequested();
+            log.Report($"\n══ Projeto: {project} ══");
+            string work = Path.Combine(root, project), source = Path.Combine(work, options.InputSubfolder);
+            Directory.CreateDirectory(work);
+            string originalPattern = Path.Combine(source, "*.laz");
+            if (!Directory.Exists(source) || !Directory.EnumerateFiles(source, "*.laz", SearchOption.TopDirectoryOnly).Any())
+            { log.Report($"ERRO: não encontrei arquivos .laz em {source}; projeto ignorado."); allOk = false; continue; }
+
+            string info = Path.Combine(work, "00info"), tiles = Path.Combine(work, "01tiles"), clean = Path.Combine(work, "02clean"), ground = Path.Combine(work, "03gnd"), dtm = Path.Combine(work, "04dtm");
+            string thin = Path.Combine(work, "05thin"), norm = Path.Combine(work, "06norm"), chm = Path.Combine(work, "07chm"), dsm = Path.Combine(work, "08dsm"), metrics = Path.Combine(work, "09metrics");
+            foreach (string directory in new[] { info, tiles, clean, ground, dtm, thin, norm, chm, dsm, metrics }) Directory.CreateDirectory(directory);
+            string Wildcard(string directory) => Path.Combine(directory, "*.laz");
+            string N(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+            string c = cores.ToString(CultureInfo.InvariantCulture);
+            string step = N(Math.Round(Math.Sqrt(1d / options.TargetDensity), 2));
+            var stages = new (string Label, string Exe, string[] Args)[]
+            {
+                ("1/9 · Catálogo", "lasinfo64.exe", ["-cpu64", "-i", originalPattern, "-merged", "-o", Path.Combine(info, "catalog.txt"), "-cd", "-histo", "gps_time", "20"]),
+                ("2/9 · Divisão em tiles", "lastile64.exe", ["-i", originalPattern, "-tile_size", "1000", "-buffer", N(options.Buffer), "-o", Path.Combine(tiles, "tile.laz")]),
+                ("3/9 · Remoção de ruído", "lasnoise64.exe", ["-i", Wildcard(tiles), "-odir", clean, "-odix", "_denoised", "-olaz", "-step", N(options.NoiseStep), "-isolated", N(options.IsolatedNeighbors), "-remove_noise", "-cores", c]),
+                ("4/9 · Classificação do terreno", "lasground_new64.exe", ["-i", Wildcard(clean), "-odir", ground, "-odix", "_gnd", "-olaz", "-nature", "-spike", "0.5", "-spike_down", "2.5", "-cores", c]),
+                ("4/9 · Modelo digital do terreno", "las2dem64.exe", ["-i", Wildcard(ground), "-odir", dtm, "-oasc", "-keep_class", "2", "-use_tile_bb", "-step", N(options.DtmResolution), "-cores", c]),
+                ("5/9 · Redução de densidade", "lasthin64.exe", ["-i", Wildcard(clean), "-odir", thin, "-odix", "_thin", "-olaz", "-step", step, "-random", "-cores", c]),
+                ("6/9 · Normalização de altura", "lasground_new64.exe", ["-i", Wildcard(thin), "-odir", norm, "-odix", "_norm", "-olaz", "-nature", "-spike", "0.5", "-compute_height", "-replace_z", "-cores", c]),
+                ("7/9 · CHM", "lasgrid64.exe", ["-i", Wildcard(norm), "-odir", chm, "-oasc", "-step", "1", "-highest", "-use_tile_bb", "-cores", c]),
+                ("8/9 · DSM", "lasgrid64.exe", ["-i", Wildcard(thin), "-odir", dsm, "-oasc", "-odix", "_dsm", "-step", "1", "-highest", "-use_tile_bb", "-cores", c]),
+                ("9/9 · Métricas de dossel", "lascanopy64.exe", ["-i", Wildcard(norm), "-step", N(options.GridResolution), "-p", "90", "95", "-kur", "-odir", metrics, "-oasc", "-use_tile_bb", "-cores", c]),
+                ("9/9 · Exportação XYZ", "las2txt64.exe", ["-i", Wildcard(norm), "-odir", metrics, "-parse", "xyz", "-cores", c]),
+            };
+            bool coreOk = true;
+            foreach (var stage in stages)
+            {
+                token.ThrowIfCancellationRequested(); log.Report($"\n{stage.Label}");
+                if (!await RunCommandAsync(Path.Combine(lp, stage.Exe), stage.Args, log, token)) { coreOk = false; break; }
+                progress.Report(++completed * 100 / Math.Max(totalStages, 1));
+            }
+            if (!coreOk) { allOk = false; log.Report($"Projeto {project}: etapas posteriores foram interrompidas após uma falha."); continue; }
+
+            string[] txtFiles = Directory.EnumerateFiles(metrics, "*.txt", SearchOption.TopDirectoryOnly).OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (options.GenerateCubicMean)
+            { allOk &= await GenerateMetric("Média cúbica", txtFiles, options.CubicMean, work, log, token); progress.Report(++completed * 100 / Math.Max(totalStages, 1)); }
+            if (options.GenerateStdDev)
+            { allOk &= await GenerateMetric("Desvio padrão", txtFiles, options.StdDev, work, log, token); progress.Report(++completed * 100 / Math.Max(totalStages, 1)); }
+            if (options.ConvertAsciiToTiff)
+            {
+                string[] ascii = Directory.EnumerateFiles(work, "*.asc", SearchOption.AllDirectories).OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
+                log.Report($"\nConvertendo {ascii.Length} ASCII para GeoTIFF float32 sem compressão.");
+                bool convertOk = ascii.Length > 0;
+                if (ascii.Length == 0) log.Report("ERRO: nenhum arquivo .asc encontrado.");
+                foreach (string path in ascii)
+                {
+                    token.ThrowIfCancellationRequested(); string target = Path.ChangeExtension(path, ".tif");
+                    try
+                    {
+                        if (options.TiffEpsg > 0) AsciiGridGeoTiff.Write(path, target, options.TiffEpsg);
+                        else AsciiGridGeoTiff.WriteWithoutCrs(path, target);
+                        log.Report($"✓ {Path.GetFileName(path)} → {Path.GetFileName(target)}");
+                    }
+                    catch (Exception ex) { convertOk = false; log.Report($"ERRO ao converter {path}: {ex.Message}"); }
+                }
+                allOk &= convertOk; progress.Report(++completed * 100 / Math.Max(totalStages, 1));
+            }
+            if (options.MosaicTiffs)
+            {
+                allOk &= await MosaicProjectTiffs(work, options.MosaicSuffixes, options.MosaicMethod, options.MosaicEpsgIfMissing, completed, totalStages, log, progress, token);
+                progress.Report(++completed * 100 / Math.Max(totalStages, 1));
+            }
+            log.Report($"Projeto {project}: pipeline concluído.");
+        }
+        progress.Report(100);
+        log.Report(allOk ? "\nPipeline concluído sem erros." : "\nPipeline finalizado com falhas; confira o registro acima.");
+        return allOk;
+    }
+
+    private static async Task<bool> MosaicProjectTiffs(string projectFolder, string[] selectedSuffixes, RasterMosaicMethod method, int epsgIfMissing,
+        int completedStages, int totalStages, IProgress<string> log, IProgress<int> progress, CancellationToken token)
+    {
+        string[] stageFolders = new[] { "04dtm", "07chm", "08dsm", "09metrics" }
+            .Select(name => Path.Combine(projectFolder, name)).Where(Directory.Exists).ToArray();
+        var wanted = selectedSuffixes.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var groups = new List<(string Folder, string Suffix, string[] Files)>();
+        foreach (string folder in stageFolders)
+        {
+            var files = Directory.EnumerateFiles(folder, "*", SearchOption.TopDirectoryOnly)
+                .Where(path => Path.GetExtension(path) is string ext && (ext.Equals(".tif", StringComparison.OrdinalIgnoreCase) || ext.Equals(".tiff", StringComparison.OrdinalIgnoreCase)))
+                .Where(path => !Path.GetFileNameWithoutExtension(path).EndsWith("_mosaic", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
+            foreach (var suffixGroup in files.GroupBy(GetFinalSuffix, StringComparer.OrdinalIgnoreCase)
+                .Where(group => wanted.Count == 0 || wanted.Contains(group.Key)))
+                if (suffixGroup.Count() >= 2) groups.Add((folder, suffixGroup.Key, suffixGroup.ToArray()));
+        }
+        if (groups.Count == 0)
+        {
+            string requested = wanted.Count == 0 ? "nenhum grupo com dois ou mais TIFs" : "nenhum grupo para os sufixos: " + string.Join(", ", wanted);
+            log.Report($"Mosaico: {requested}; etapa ignorada.");
+            return true;
+        }
+
+        log.Report($"\nMosaico: {groups.Count:N0} grupo(s) encontrado(s) em {stageFolders.Length:N0} pasta(s).");
+        bool ok = true;
+        for (int i = 0; i < groups.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var group = groups[i]; string output = Path.Combine(group.Folder, group.Suffix + "_mosaic.tif");
+            log.Report($"Mosaico {i + 1:N0}/{groups.Count:N0}: sufixo '{group.Suffix}' · {group.Files.Length:N0} TIFs em {Path.GetRelativePath(projectFolder, group.Folder)}.");
+            int groupIndex = i;
+            var mosaicProgress = new Progress<TableProgress>(update =>
+            {
+                if (!update.Percent.HasValue) return;
+                double fraction = (groupIndex + Math.Clamp(update.Percent.Value, 0, 100) / 100d) / groups.Count;
+                progress.Report((int)Math.Round((completedStages + fraction) * 100 / Math.Max(totalStages, 1)));
+            });
+            try
+            {
+                await Task.Run(() => RasterMosaic.MergeFiles(group.Files, output, method, RasterMosaicResampling.Nearest, epsgIfMissing, mosaicProgress, token), token);
+                log.Report($"✓ {Path.GetFileName(output)} · originais mantidos.");
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { ok = false; log.Report($"ERRO ao mosaicar sufixo '{group.Suffix}' em {group.Folder}: {ex.Message}"); }
+        }
+        return ok;
+    }
+
+    private static string GetFinalSuffix(string path)
+    {
+        string stem = Path.GetFileNameWithoutExtension(path); int separator = stem.LastIndexOf('_');
+        return separator >= 0 && separator < stem.Length - 1 ? stem[(separator + 1)..] : stem;
+    }
+
+    private static async Task<bool> GenerateMetric(string name, string[] files, LidarMetricPipelineOptions config, string work,
+        IProgress<string> log, CancellationToken token)
+    {
+        if (files.Length == 0) { log.Report($"ERRO: nenhum .txt na pasta de métricas; {name} não foi calculado."); return false; }
+        string output = Path.Combine(work, "09metrics"); bool ok = true;
+        log.Report($"\nCalculando {name} para {files.Length} arquivo(s) usando C#.");
+        var metric = name == "Média cúbica" ? LidarRasterMetric.CubicMean : LidarRasterMetric.StandardDeviation;
+        foreach (string file in files)
+        {
+            token.ThrowIfCancellationRequested();
+            var settings = new LidarRasterOptions(file, output, config.CellSize, config.Epsg, -9999,
+                Math.Max(config.MinimumPoints, metric == LidarRasterMetric.StandardDeviation ? 2 : 1), config.Suffix, config.Format);
+            try
+            {
+                var result = await Task.Run(() => LidarRasterizer.Generate(settings, metric, cancellationToken: token), token);
+                log.Report($"✓ {Path.GetFileName(file)} → {Path.GetFileName(result.Path)} ({result.ValidCells:N0} células)");
+            }
+            catch (Exception ex) { ok = false; log.Report($"ERRO em {Path.GetFileName(file)}: {ex.Message}"); }
+        }
+        return ok;
+    }
+
+    private static async Task<bool> RunCommandAsync(string executable, string[] arguments, IProgress<string> log, CancellationToken token)
+    {
+        var start = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        foreach (string argument in arguments) start.ArgumentList.Add(argument);
+        log.Report($"> {Path.GetFileName(executable)} {string.Join(" ", arguments.Select(QuoteForDisplay))}");
+        using var process = new Process { StartInfo = start, EnableRaisingEvents = true };
+        try
+        {
+            if (!process.Start()) { log.Report("ERRO: não foi possível iniciar o executável."); return false; }
+            Task stdout = PumpAsync(process.StandardOutput, log), stderr = PumpAsync(process.StandardError, log);
+            using var registration = token.Register(() => { try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { } });
+            await process.WaitForExitAsync(token); await Task.WhenAll(stdout, stderr);
+            if (process.ExitCode == 0) return true;
+            log.Report($"ERRO: {Path.GetFileName(executable)} terminou com código {process.ExitCode}."); return false;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { log.Report($"ERRO ao executar {executable}: {ex.Message}"); return false; }
+    }
+
+    private static async Task PumpAsync(StreamReader reader, IProgress<string> log)
+    { while (await reader.ReadLineAsync() is { } line) if (line.Length > 0) log.Report("  " + line); }
+    private static string QuoteForDisplay(string value) => value.Any(char.IsWhiteSpace) ? "\"" + value.Replace("\"", "\\\"") + "\"" : value;
+
+    private static void Validate(LidarPipelineOptions o)
+    {
+        if (string.IsNullOrWhiteSpace(o.LastoolsPath) || !Directory.Exists(o.LastoolsPath)) throw new InvalidOperationException("Configure uma pasta LAStools válida em Configurações → Ferramentas LiDAR.");
+        foreach (string exe in RequiredExecutables) if (!File.Exists(Path.Combine(o.LastoolsPath, exe))) throw new FileNotFoundException($"Executável necessário do LAStools não encontrado: {exe}", Path.Combine(o.LastoolsPath, exe));
+        if (!Directory.Exists(o.WorkBase)) throw new DirectoryNotFoundException("Selecione uma pasta-base existente.");
+        if (string.IsNullOrWhiteSpace(o.InputSubfolder) || Path.IsPathRooted(o.InputSubfolder)) throw new InvalidOperationException("A subpasta dos LAZ deve ser um caminho relativo dentro de cada projeto.");
+        if (o.Projects.Length == 0) throw new InvalidOperationException("Selecione pelo menos um projeto.");
+        if (o.Buffer < 0 || o.NoiseStep < 1 || o.IsolatedNeighbors < 1 || o.DtmResolution < 1 || o.GridResolution < 1 || !(o.TargetDensity > 0) || !double.IsFinite(o.TargetDensity)) throw new InvalidOperationException("Revise buffer, resoluções, vizinhos e densidade; os valores precisam ser válidos e positivos.");
+        if (o.GenerateCubicMean && (o.CubicMean.Format is LidarRasterFormat.GeoTiff or LidarRasterFormat.Both) && o.CubicMean.Epsg < 0) throw new InvalidOperationException("EPSG de média cúbica deve ser zero (sem CRS) ou positivo.");
+        if (o.GenerateStdDev && (o.StdDev.Format is LidarRasterFormat.GeoTiff or LidarRasterFormat.Both) && o.StdDev.Epsg < 0) throw new InvalidOperationException("EPSG de desvio padrão deve ser zero (sem CRS) ou positivo.");
+        if (o.ConvertAsciiToTiff && o.TiffEpsg < 0) throw new InvalidOperationException("EPSG de conversão deve ser zero (sem CRS) ou positivo.");
+    }
+}

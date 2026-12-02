@@ -15,6 +15,7 @@ internal sealed class ModelsView : DockPanel
     private readonly Button editButton;
     private readonly Button? duplicateButton;
     private readonly Button removeButton;
+    private readonly Button? inverseButton;
     private readonly Button? activateButton;
     private readonly Button? editVersionButton;
     private JsonArray Rows =>
@@ -27,6 +28,15 @@ internal sealed class ModelsView : DockPanel
         this.owner = owner;
         this.session = session;
         this.growth = growth;
+        grid.IsReadOnly = true;
+        grid.CanUserAddRows = false;
+        grid.SelectionMode = growth ? DataGridSelectionMode.Extended : DataGridSelectionMode.Single;
+        grid.SelectionUnit = DataGridSelectionUnit.FullRow;
+        DataGridClipboard.Attach(grid);
+        grid.AutoGeneratingColumn += (_, args) =>
+        {
+            if (args.PropertyName == "__source_index") args.Cancel = true;
+        };
         var bar = new WrapPanel
         {
             Orientation = Orientation.Horizontal,
@@ -38,46 +48,48 @@ internal sealed class ModelsView : DockPanel
         }));
         editButton = Ui.IconButton("Editar modelo selecionado", CommandIconKind.Rename, () =>
         {
-            _ = owner.Execute(() => Edit(grid.SelectedIndex));
+            _ = owner.Execute(() => Edit(SelectedSourceIndex()));
         });
         if (!growth)
         {
             duplicateButton = Ui.IconButton("Duplicar modelo selecionado", CommandIconKind.Copy, () =>
             {
-                if (grid.SelectedIndex < 0 || grid.SelectedIndex >= Rows.Count || Rows[grid.SelectedIndex] is not JsonObject selected)
+                int index = SelectedSourceIndex();
+                if (index < 0 || index >= Rows.Count || Rows[index] is not JsonObject selected)
                     return;
                 var copy = (JsonObject)selected.DeepClone();
                 copy["codigo"] = "";
                 _ = owner.Execute(() => Edit(-1, copy));
             });
         }
-        removeButton = Ui.IconButton("Excluir modelo selecionado", CommandIconKind.Remove, () =>
+        removeButton = Ui.IconButton("Excluir modelos selecionados", CommandIconKind.Remove, () =>
         {
-            _ = owner.Execute(async () =>
-            {
-                if (grid.SelectedIndex < 0) return;
-                await session.Mutate(new()
-                {
-                    ["op"] = growth ? "curve_remove" : "model_remove",
-                    ["index"] = grid.SelectedIndex,
-                });
-                Refresh();
-            });
+            _ = owner.Execute(RemoveSelected);
         });
         bar.Children.Add(editButton);
         if (duplicateButton != null) bar.Children.Add(duplicateButton);
         bar.Children.Add(removeButton);
         if (growth)
         {
+            bar.Children.Add(Ui.IconButton("Exportar tabela XLSX", CommandIconKind.Export,
+                () => _ = owner.Execute(() => TableGridExport.Export(owner, grid, "Modelos_de_crescimento_e_producao.xlsx"))));
+            inverseButton = Ui.IconButton("Calibração inversa", CommandIconKind.Statistics, () =>
+            {
+                int index = SelectedSourceIndex();
+                if (index < 0 || Rows[index] is not JsonObject selected) return;
+                _ = owner.Execute(() => GrowthInverseCalibration.Open(session, selected));
+            });
+            bar.Children.Add(inverseButton);
             editVersionButton = Ui.Button("Editar ano e vigência", () =>
-                _ = owner.Execute(() => EditVersion(grid.SelectedIndex)));
+                _ = owner.Execute(() => EditVersion(SelectedSourceIndex())));
             bar.Children.Add(editVersionButton);
             activateButton = Ui.IconButton("Tornar vigente para este ID", CommandIconKind.Activate, () =>
             {
                 _ = owner.Execute(async () =>
                 {
-                    if (grid.SelectedIndex < 0) return;
-                    await session.Mutate(new() { ["op"] = "curve_activate", ["index"] = grid.SelectedIndex });
+                    int index = SelectedSourceIndex();
+                    if (index < 0) return;
+                    await session.Mutate(new() { ["op"] = "curve_activate", ["index"] = index });
                     Refresh();
                 });
             });
@@ -91,22 +103,52 @@ internal sealed class ModelsView : DockPanel
         grid.SelectionChanged += (_, _) => UpdateActionStates();
         grid.MouseDoubleClick += async (_, _) =>
         {
-            if (grid.SelectedIndex >= 0) await Edit(grid.SelectedIndex);
+            int index = SelectedSourceIndex();
+            if (index >= 0) await Edit(index);
         };
         Refresh();
     }
 
     private void UpdateActionStates()
     {
-        bool hasSelection = grid.SelectedIndex >= 0 && grid.SelectedIndex < Rows.Count;
-        editButton.IsEnabled = hasSelection;
+        bool hasSelection = grid.SelectedItems.Count > 0;
+        int index = SelectedSourceIndex();
+        bool singleSelection = grid.SelectedItems.Count == 1 && index >= 0 && index < Rows.Count;
+        editButton.IsEnabled = singleSelection;
         if (duplicateButton != null)
-            duplicateButton.IsEnabled = hasSelection;
+            duplicateButton.IsEnabled = singleSelection;
         removeButton.IsEnabled = hasSelection;
         if (activateButton != null)
-            activateButton.IsEnabled = hasSelection && !Rows[grid.SelectedIndex]!.B("vigente", true);
+            activateButton.IsEnabled = singleSelection && !Rows[index]!.B("vigente", true);
+        if (inverseButton != null)
+            inverseButton.IsEnabled = singleSelection;
         if (editVersionButton != null)
-            editVersionButton.IsEnabled = hasSelection;
+            editVersionButton.IsEnabled = singleSelection;
+    }
+
+    private int SelectedSourceIndex() => grid.SelectedItem is DataRowView row
+        ? Convert.ToInt32(row.Row["__source_index"], System.Globalization.CultureInfo.InvariantCulture)
+        : -1;
+
+    private async Task RemoveSelected()
+    {
+        int[] indices = grid.SelectedItems.Cast<DataRowView>()
+            .Select(row => Convert.ToInt32(row.Row["__source_index"], System.Globalization.CultureInfo.InvariantCulture))
+            .Distinct()
+            .OrderByDescending(index => index)
+            .ToArray();
+        if (indices.Length == 0) return;
+        string label = growth ? "modelos de crescimento e produção" : "modelos volumétricos";
+        if (!Ui.Confirm("Remover modelos", $"Remover {indices.Length:N0} {label} selecionados do catálogo?", "Remover", destructive: true)) return;
+
+        foreach (int index in indices)
+            await session.Mutate(new()
+            {
+                ["op"] = growth ? "curve_remove" : "model_remove",
+                ["index"] = index,
+            });
+        Refresh();
+        owner.Log($"{indices.Length:N0} {label} removidos do catálogo.");
     }
 
     private void Refresh()
@@ -116,11 +158,16 @@ internal sealed class ModelsView : DockPanel
             .Select(key => Regex.Match(key, "^b(\\d+)$"))
             .Where(match => match.Success && int.TryParse(match.Groups[1].Value, out int n) && n is >= 3 and <= 31)
             .Select(match => int.Parse(match.Groups[1].Value)).DefaultIfEmpty(2).Max();
-        foreach (var name in new[] { "ID", "Modelo", "Ano", "Vigente" }.Concat(Enumerable.Range(0, maxBeta + 1).Select(i => "b" + i)).Concat(["Fórmula", "Entradas esperadas"]))
+        var columns = new[] { "ID", "Modelo", "Ano", "Vigente" }
+            .Concat(Enumerable.Range(0, maxBeta + 1).Select(i => "b" + i))
+            .Concat(growth ? ["Fórmula", "Entradas esperadas", "Referência X2 / IS"] : ["Fórmula", "Entradas esperadas"]);
+        foreach (var name in columns)
             t.Columns.Add(name);
         if (!growth) t.Columns.Add("Tipo de volume");
-        foreach (var r in Rows.OfType<JsonObject>())
+        t.Columns.Add("__source_index", typeof(int));
+        for (int rowIndex = 0; rowIndex < Rows.Count; rowIndex++)
         {
+            if (Rows[rowIndex] is not JsonObject r) continue;
             var inputs = r["entradas"] as JsonArray ?? DefaultInputs(growth);
             var values = new List<object?>
             {
@@ -139,6 +186,8 @@ internal sealed class ModelsView : DockPanel
                     )
                 )
             ]);
+            if (growth) values.Add(FixedInputReferenceSummary(r));
+            values.Add(rowIndex);
             var added = t.Rows.Add(values.ToArray());
             if (!growth) added["Tipo de volume"] = r.S("tipo_volume", "VTCC");
         }
@@ -391,7 +440,14 @@ internal sealed class ModelsView : DockPanel
                 "custom" => "valor informado",
                 _ => "critério não identificado",
             };
-            return $"{pair.Key} = {number} · {method}";
+            var source = reference["source_table"] as JsonObject;
+            string sourcePath = source?.S("path") ?? "";
+            string sourceLabel = sourcePath.Length > 0
+                ? $" · origem: {System.IO.Path.GetFileName(sourcePath)} / {source.S("sheet")}, cabeçalho {source.N("header_row", 1)}"
+                : "";
+            string objective = reference.S("objective");
+            string objectiveLabel = objective.Length > 0 ? $" · ajuste: {objective}, grupo {reference.S("group", "Global")}" : "";
+            return $"{pair.Key} = {number} · {method}{sourceLabel}{objectiveLabel}";
         }));
     }
 

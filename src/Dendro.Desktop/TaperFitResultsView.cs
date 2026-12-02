@@ -95,6 +95,8 @@ internal sealed class TaperFitResultsView : DockPanel
         save = Ui.IconButton("Salvar ajustes selecionados", CommandIconKind.Save, () => _ = owner.Execute(SaveSelected));
         save.IsEnabled = false;
         var actions = new WrapPanel { Margin = new Thickness(8, 3, 8, 4) };
+        actions.Children.Add(Ui.IconButton("Exportar tabela XLSX", CommandIconKind.Export,
+            () => _ = owner.Execute(() => TableGridExport.Export(owner, grid, "Ajuste_de_taper.xlsx"))));
         actions.Children.Add(save);
         DockPanel.SetDock(actions, Dock.Top);
         Children.Add(actions);

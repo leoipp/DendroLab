@@ -64,6 +64,13 @@ internal sealed partial class ChartView : DockPanel
     private readonly CheckBox showCurrentCurve = new() { Content = "Mostrar curva vigente do catálogo", Margin = new Thickness(2, 5, 2, 5) };
     private readonly ComboBox currentCurveSource = Ui.Combo(["Regressão salva", "Índice de sítio", "Crescimento e produção"]);
     private readonly ComboBox siteIndexModel = new();
+    private readonly WrapPanel objectiveSelector = new() { Orientation = Orientation.Horizontal };
+    private readonly Dictionary<string, CheckBox> objectiveChecks = new(StringComparer.Ordinal);
+    private readonly TextBox weightExponent = Ui.Input("1");
+    private readonly ComboBox projectionI2 = new(), projectionY1 = new(), projectionY2 = new();
+    private readonly StackPanel weightedObjectiveFields = new(), projectionObjectiveFields = new();
+    private readonly HashSet<string> selectedObjectives = new(StringComparer.Ordinal) { "ols" };
+    private bool updatingObjectiveChecks;
     private readonly TextBox siteIndexReferenceAge = Ui.Input("7");
     private readonly TextBox siteIndexDeviation = Ui.Input("20");
     private readonly CheckBox showSiteIndexCurves = new() { Content = "Mostrar nove curvas anamórficas", Margin = new Thickness(2, 5, 2, 5) };
@@ -206,6 +213,51 @@ internal sealed partial class ChartView : DockPanel
         Ui.Field(fit, "Fórmula cadastrada", formula);
         formula.ToolTip = "Fórmula registrada no cadastro do modelo; exibida somente para consulta.";
         Ui.AddHelp(fit, "Em modelos 2P e 3P, a curva é desenhada em função de X1; X2 e X3 ficam fixos na média das observações usadas no ajuste.");
+        foreach (var option in RegressionEngine.Objectives)
+        {
+            string label = option.Id switch
+            {
+                "ols" => "MQO",
+                "wls" => "Ponderados (p)",
+                "relative" => "Relativos",
+                "log" => "Logarítmicos",
+                _ => "Projeção direta",
+            };
+            string explanation = option.Id switch
+            {
+                "ols" => "Resíduos absolutos quadráticos.",
+                "wls" => "Minimiza Σ[(Y − Ŷ)² / Y^p], com p entre 0 e 2.",
+                "relative" => "Minimiza os resíduos (Y − Ŷ) / Y.",
+                "log" => "Minimiza ln(Y) − ln(Ŷ); exige valores positivos.",
+                _ => "Minimiza erro de Y2 projetado; X1 é I1 e X2/X3 permanecem constantes.",
+            };
+            var check = new CheckBox
+            {
+                Content = label,
+                IsChecked = option.Id == "ols",
+                Tag = option.Id,
+                ToolTip = option.Name + ". " + explanation,
+                Margin = new Thickness(2, 3, 14, 3),
+                MinWidth = 135,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(check, "Chart.Objective." + option.Id);
+            check.Checked += (_, _) => SetObjectiveSelected(option.Id, true);
+            check.Unchecked += (_, _) => SetObjectiveSelected(option.Id, false);
+            objectiveChecks[option.Id] = check;
+            objectiveSelector.Children.Add(check);
+        }
+        Ui.Field(fit, "Funções objetivo", objectiveSelector);
+        Ui.AddHelp(fit, "Marque uma ou mais opções para comparar ajustes da mesma equação. O padrão é MQO. R², RMSE, MAE e Bias são calculados na escala original de Y.");
+        Ui.Field(weightedObjectiveFields, "Expoente p (0 a 2)", weightExponent);
+        Ui.AddHelp(weightedObjectiveFields, "O ajuste ponderado minimiza Σ[(Y − Ŷ)² / Y^p]. Para p > 0, observações não positivas ou próximas de zero são excluídas.");
+        Ui.Field(projectionObjectiveFields, "Idade futura I2", projectionI2);
+        Ui.Field(projectionObjectiveFields, "Volume inicial observado Y1", projectionY1);
+        Ui.Field(projectionObjectiveFields, "Volume futuro observado Y2", projectionY2);
+        Ui.AddHelp(projectionObjectiveFields, "X1 deve ser a idade inicial I1; X2/X3, quando usados, permanecem constantes (por exemplo, IS1). O ajuste minimiza o erro de Y2 − Y1·f(I2,IS1)/f(I1,IS1).");
+        fit.Children.Add(weightedObjectiveFields);
+        fit.Children.Add(projectionObjectiveFields);
+        UpdateObjectiveSelector();
         compareModels.ToolTip = "Marcado: ajusta todos os modelos 1P, 2P e 3P cadastrados. X2 e X3 devem ser informados conforme o modelo.";
         System.Windows.Automation.AutomationProperties.SetAutomationId(compareModels, "Chart.CompareModels");
         fit.Children.Add(compareModels);
@@ -460,6 +512,28 @@ internal sealed partial class ChartView : DockPanel
 
     private void UpdateSelectedModelDisplay() => formula.Text = SelectedModel()?.S("formula") ?? "";
 
+    private void SetObjectiveSelected(string id, bool selected)
+    {
+        if (loading || updatingObjectiveChecks) return;
+        if (selected) selectedObjectives.Add(id);
+        else if (selectedObjectives.Count > 1) selectedObjectives.Remove(id);
+        UpdateObjectiveSelector();
+        MarkChartModified();
+    }
+
+    private void UpdateObjectiveSelector()
+    {
+        updatingObjectiveChecks = true;
+        try
+        {
+            foreach (var (id, check) in objectiveChecks)
+                check.IsChecked = selectedObjectives.Contains(id);
+            weightedObjectiveFields.Visibility = selectedObjectives.Contains("wls") ? Visibility.Visible : Visibility.Collapsed;
+            projectionObjectiveFields.Visibility = selectedObjectives.Contains("projection") ? Visibility.Visible : Visibility.Collapsed;
+        }
+        finally { updatingObjectiveChecks = false; }
+    }
+
     private async Task LoadSource()
     {
         if (source.SelectedIndex < 0 || source.SelectedIndex >= paths.Length)
@@ -518,6 +592,9 @@ internal sealed partial class ChartView : DockPanel
             y.ItemsSource = columns;
             x2.ItemsSource = columns;
             x3.ItemsSource = columns;
+            projectionI2.ItemsSource = columns;
+            projectionY1.ItemsSource = columns;
+            projectionY2.ItemsSource = columns;
             stratum.ItemsSource = new[] { "Global (sem estratificação)" }.Concat(columns).ToArray();
             x.SelectedItem = config.S("x");
             if (x.SelectedIndex < 0)
@@ -534,6 +611,17 @@ internal sealed partial class ChartView : DockPanel
             y.SelectedItem = config.S("y");
             if (y.SelectedIndex < 0)
                 y.SelectedIndex = Math.Min(1, columns.Length - 1);
+            projectionI2.SelectedItem = config.S("projection_i2");
+            projectionY1.SelectedItem = config.S("projection_y1");
+            projectionY2.SelectedItem = config.S("projection_y2");
+            weightExponent.Text = config.N("weight_exponent", 1).ToString(CultureInfo.CurrentCulture);
+            selectedObjectives.Clear();
+            if (config["fit_objectives"] is JsonArray configuredObjectives)
+                foreach (var item in configuredObjectives)
+                    if (item?.GetValue<string>() is string id && RegressionEngine.Objectives.Any(option => option.Id == id))
+                        selectedObjectives.Add(id);
+            if (selectedObjectives.Count == 0) selectedObjectives.Add("ols");
+            UpdateObjectiveSelector();
             stratum.SelectedItem = config.S("stratum");
             if (stratum.SelectedIndex < 0)
                 stratum.SelectedIndex = 0;
@@ -708,6 +796,21 @@ internal sealed partial class ChartView : DockPanel
         c["formula"] = formula.Text;
         c["parameters"] = SelectedModel()?.N("parameters", c.N("parameters", 2)) ?? c.N("parameters", 2);
         c["frontier"] = 0;
+        c["fit_objectives"] = new JsonArray(RegressionEngine.Objectives
+            .Where(option => selectedObjectives.Contains(option.Id))
+            .Select(option => (JsonNode?)JsonValue.Create(option.Id)).ToArray());
+        double exponent = Ui.Number(weightExponent.Text);
+        if (!double.IsFinite(exponent) || exponent is < 0 or > 2)
+            throw new InvalidDataException("O expoente p da ponderação deve estar entre 0 e 2.");
+        c["weight_exponent"] = exponent;
+        if (selectedObjectives.Contains("projection"))
+        {
+            if (projectionI2.SelectedItem is not string i2 || projectionY1.SelectedItem is not string y1 || projectionY2.SelectedItem is not string y2)
+                throw new InvalidOperationException("Para o ajuste direto da projeção, selecione I2, Y1 e Y2.");
+            c["projection_i2"] = i2;
+            c["projection_y1"] = y1;
+            c["projection_y2"] = y2;
+        }
         c["width"] = Ui.Number(width.Text);
         c["height"] = Ui.Number(height.Text);
         c["fitting"] = fitting;
@@ -856,9 +959,54 @@ internal sealed partial class ChartView : DockPanel
             )
         );
 
-    internal async Task Generate(string operation = "chart", bool compare = false)
+    internal static string DefaultEquationId(JsonObject chart, int maxLength = 31)
+    {
+        string title = chart.S("title").Trim();
+        var result = new System.Text.StringBuilder(Math.Min(title.Length, maxLength));
+        bool separator = false;
+        foreach (char character in title)
+        {
+            if (char.IsAsciiLetterOrDigit(character) || character is '-' or '_')
+            {
+                if (separator && result.Length > 0 && result[^1] != '_' && result.Length < maxLength) result.Append('_');
+                separator = false;
+                if (result.Length < maxLength) result.Append(character);
+            }
+            else separator = true;
+        }
+        string id = result.ToString().Trim('_', '-');
+        return id.Length > 0 ? id : "MODELO";
+    }
+
+    private static void RestoreFitSelection(JsonObject previous, JsonObject refitted)
+    {
+        var oldFits = previous["fits"] as JsonArray;
+        var newFits = refitted["fits"] as JsonArray;
+        if (oldFits == null || newFits == null) return;
+        int[] selected = previous["selected_fits"] is JsonArray selectedFits
+            ? selectedFits.Select(node => (int)JsonExtensions.Number(node)).ToArray()
+            : previous.N("selected_fit", -1) >= 0 ? [(int)previous.N("selected_fit")] : [];
+        if (previous["selected_fits"] == null && selected.Length == 0) return;
+        var keys = selected.Where(index => index >= 0 && index < oldFits.Count && oldFits[index] is JsonObject)
+            .Select(index => FitKey(oldFits[index]!.AsObject())).ToHashSet(StringComparer.Ordinal);
+        var mapped = Enumerable.Range(0, newFits.Count)
+            .Where(index => newFits[index] is JsonObject fit && keys.Contains(FitKey(fit)))
+            .ToArray();
+        refitted["selected_fits"] = new JsonArray(mapped.Select(index => (JsonNode?)JsonValue.Create(index)).ToArray());
+        refitted["selected_fit"] = mapped.FirstOrDefault(-1);
+
+        static string FitKey(JsonObject fit) => string.Join("\0", fit.S("model_id"), fit.S("objective_id", "ols"), fit.S("group"), fit.N("frontier"));
+    }
+
+    internal async Task Generate(string operation = "chart", bool compare = false, JsonObject? fitScope = null)
     {
         var c = Collect();
+        if (fitScope != null)
+        {
+            foreach (string key in new[] { "x_variables", "predictor_count", "fit_predictors", "fit_model_ids", "fit_objectives", "weight_exponent", "projection_i2", "projection_y1", "projection_y2", "model_id", "formula", "parameters", "fit_mode" })
+                if (fitScope[key] != null) c[key] = fitScope[key]!.DeepClone();
+                else c.Remove(key);
+        }
         if (!fitting && operation == "fit")
             throw new InvalidOperationException(
                 "Ajustes de modelo ficam na ferramenta Ajuste de regressão."
@@ -873,6 +1021,13 @@ internal sealed partial class ChartView : DockPanel
                 );
             c.Remove("selected_fit");
             c.Remove("selected_fits");
+            if (fitScope == null)
+            {
+                // fit_model_ids only scopes an automatic re-fit of a batch result.
+                // A manual adjustment follows the model selection in this view.
+                c.Remove("fit_model_ids");
+                c["fit_mode"] = compare ? "compare" : "single";
+            }
         }
         var request = c.DeepClone().AsObject();
         request["path"] = session.Resolve(c.S("path"));
@@ -890,6 +1045,8 @@ internal sealed partial class ChartView : DockPanel
                 }
             )
         )["result"]!.AsObject();
+        if (fitScope != null && data["chart"] is JsonObject refittedChart)
+            RestoreFitSelection(fitScope, refittedChart);
         config = data["chart"]!.DeepClone().AsObject();
         config["path"] = c.S("path");
         if (!fitting)
@@ -909,6 +1066,7 @@ internal sealed partial class ChartView : DockPanel
                 config.Remove("site_index_model");
                 config.Remove("site_index_reference_age");
                 config.Remove("site_index_deviation_percent");
+                config.Remove("site_index_guide");
             }
         }
         session.StoreChart(config);
@@ -1138,9 +1296,12 @@ internal sealed partial class ChartView : DockPanel
             {
                 "group",
                 "model",
+                "objective_name",
                 "diagnostic_status",
                 "r2",
                 "rmse",
+                "mae",
+                "bias",
                 "aic",
                 "bic",
                 "n",
@@ -1164,9 +1325,12 @@ internal sealed partial class ChartView : DockPanel
             {
                 "Estrato",
                 "Modelo",
+                "Função objetivo",
                 "Diagnóstico",
                 "R²",
                 "RMSE",
+                "MAE",
+                "Bias",
                 "AIC",
                 "BIC",
                 "N",
@@ -1429,6 +1593,7 @@ internal sealed partial class ChartView : DockPanel
 
     internal async Task RemoveRows(IEnumerable<int> rows)
     {
+        var refitScope = HasFitsToRefresh() ? config.DeepClone().AsObject() : null;
         PushUndo();
         var excluded = config["excluded"] as JsonArray ?? new JsonArray();
         var ids = excluded.Select(n => n!.GetValue<int>()).Concat(rows).Distinct();
@@ -1436,19 +1601,35 @@ internal sealed partial class ChartView : DockPanel
             ids.Select(n => (JsonNode?)JsonValue.Create(n)).ToArray()
         );
         ClearFits();
-        if (currentPlot != null) await RefreshExclusionState(currentPlot, chartWorkspaces.GetValueOrDefault(Identity(config)));
+        if (currentPlot != null)
+            await RefreshExclusionState(currentPlot, chartWorkspaces.GetValueOrDefault(Identity(config)));
         else await Generate();
+        await RefitAfterPointChange(refitScope);
     }
 
     internal async Task UndoRemoval()
     {
         if (undo.TryPop(out var rows))
         {
+            var refitScope = HasFitsToRefresh() ? config.DeepClone().AsObject() : null;
             config["excluded"] = rows;
             ClearFits();
-            if (currentPlot != null) await RefreshExclusionState(currentPlot, chartWorkspaces.GetValueOrDefault(Identity(config)));
+            if (currentPlot != null)
+                await RefreshExclusionState(currentPlot, chartWorkspaces.GetValueOrDefault(Identity(config)));
             else await Generate();
+            await RefitAfterPointChange(refitScope);
         }
+    }
+
+    private bool HasFitsToRefresh() => fitting && config["fits"] is JsonArray fits && fits.Count > 0;
+
+    private Task RefitAfterPointChange(JsonObject? previous)
+    {
+        if (previous == null) return Task.CompletedTask;
+        bool compare = previous.S("fit_mode") is "compare" or "batch"
+            || previous["fit_model_ids"] is JsonArray
+            || previous["fit_predictors"] is JsonArray;
+        return Generate("fit", compare, previous);
     }
 
     private async Task RefreshExclusionState(ScatterPlot plot, ChartWorkspace? workspace)

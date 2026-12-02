@@ -237,6 +237,33 @@ internal static partial class Ui
             Padding = new Thickness(12, 8, 12, 8) };
     }
 
+    public static DockPanel WithFooter(UIElement body, params Button[] buttons)
+    {
+        var panel = new DockPanel { Background = Brushes.White, LastChildFill = true };
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        foreach (var button in buttons)
+        {
+            button.Margin = new Thickness(4, 0, 0, 0);
+            actions.Children.Add(button);
+        }
+        var footer = new Border
+        {
+            Background = (Brush)Application.Current.FindResource("Ui.Surface"),
+            BorderBrush = (Brush)Application.Current.FindResource("Ui.Border"),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(12, 8, 12, 8),
+            Child = actions,
+        };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        panel.Children.Add(footer);
+        panel.Children.Add(body);
+        return panel;
+    }
+
     public static Border IconActionFooter(params Button[] buttons)
     {
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
@@ -271,6 +298,8 @@ internal static partial class Ui
 
     private static CommandIconKind ActionIcon(string label)
     {
+        if (label.StartsWith("cancel", StringComparison.OrdinalIgnoreCase))
+            return CommandIconKind.ClearSelection;
         if (label.Contains("atualiz", StringComparison.OrdinalIgnoreCase)
             || label.Contains("recarreg", StringComparison.OrdinalIgnoreCase))
             return CommandIconKind.Updates;

@@ -2,6 +2,7 @@ using System.Data;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Dendro.Core.Regression;
 
 namespace Dendro.Desktop;
@@ -28,9 +29,11 @@ internal sealed class SiteIndexModelsView : DockPanel
         Children.Add(header);
 
         var actions = new WrapPanel { Margin = new Thickness(8, 1, 8, 4) };
-        editButton = Ui.IconButton("Editar modelo selecionado", CommandIconKind.Rename, () => _ = owner.Execute(() => Edit(grid.SelectedIndex)));
+        editButton = Ui.IconButton("Editar modelo selecionado", CommandIconKind.Rename, () => _ = owner.Execute(() => Edit(SelectedModelIndex())));
         currentButton = Ui.IconButton("Tornar vigente para este ID", CommandIconKind.Activate, () => _ = owner.Execute(ActivateSelected));
-        removeButton = Ui.IconButton("Remover modelo selecionado", CommandIconKind.Remove, () => _ = owner.Execute(RemoveSelected));
+        removeButton = Ui.IconButton("Remover modelos selecionados", CommandIconKind.Remove, () => _ = owner.Execute(RemoveSelected));
+        actions.Children.Add(Ui.IconButton("Exportar tabela XLSX", CommandIconKind.Export,
+            () => _ = owner.Execute(() => TableGridExport.Export(owner, grid, "Modelos_de_indice_de_sitio.xlsx"))));
         actions.Children.Add(editButton);
         actions.Children.Add(currentButton);
         actions.Children.Add(removeButton);
@@ -40,7 +43,9 @@ internal sealed class SiteIndexModelsView : DockPanel
         grid.AutoGenerateColumns = false;
         grid.IsReadOnly = true;
         grid.CanUserAddRows = false;
-        grid.SelectionMode = DataGridSelectionMode.Single;
+        grid.SelectionMode = DataGridSelectionMode.Extended;
+        grid.SelectionUnit = DataGridSelectionUnit.FullRow;
+        DataGridClipboard.Attach(grid);
         grid.MinColumnWidth = 75;
         grid.Columns.Add(Column("ID", "ID", 100));
         grid.Columns.Add(Column("Modelo", "Modelo", 175));
@@ -56,7 +61,7 @@ internal sealed class SiteIndexModelsView : DockPanel
         grid.Columns.Add(Column("Idade-base", "Idade-base", 85));
         grid.Columns.Add(Column("Unidade", "Unidade", 70));
         grid.SelectionChanged += (_, _) => UpdateActions();
-        grid.MouseDoubleClick += async (_, _) => { if (grid.SelectedIndex >= 0) await Edit(grid.SelectedIndex); };
+        grid.MouseDoubleClick += async (_, _) => { if (SelectedModelIndex() >= 0) await Edit(SelectedModelIndex()); };
         Children.Add(grid);
         Refresh();
     }
@@ -72,14 +77,16 @@ internal sealed class SiteIndexModelsView : DockPanel
         var table = new DataTable();
         foreach (string column in new[] { "ID", "Modelo", "Ano", "Vigente", "b0", "b1", "b2", "b3", "Fórmula", "Entradas esperadas", "Espécie / material", "Idade-base", "Unidade" })
             table.Columns.Add(column);
-        foreach (var row in Models.OfType<JsonObject>())
+        table.Columns.Add("__source_index", typeof(int));
+        for (int index = 0; index < Models.Count; index++)
         {
+            if (Models[index] is not JsonObject row) continue;
             double[] coefficients = (row["coefficients"] as JsonArray ?? []).Select(value => JsonExtensions.Number(value)).ToArray();
             string inputs = string.Join("; ", (row["entradas"] as JsonArray ?? []).OfType<JsonObject>()
                 .Select(input => $"{input.S("simbolo")} = {input.S("origem")}.{input.S("coluna")} [{input.S("unidade")}] × {input.N("fator", 1):G5}"));
             table.Rows.Add(row.S("codigo"), row.S("modelo"), row.N("ano"), row.B("vigente", true) ? "Sim" : "Não",
                 Coefficient(coefficients, 0), Coefficient(coefficients, 1), Coefficient(coefficients, 2), Coefficient(coefficients, 3),
-                row.S("formula"), inputs, row.S("species"), row.N("reference_age"), row.S("age_unit"));
+                row.S("formula"), inputs, row.S("species"), row.N("reference_age"), row.S("age_unit"), index);
         }
         grid.ItemsSource = table.DefaultView;
         UpdateActions();
@@ -89,11 +96,16 @@ internal sealed class SiteIndexModelsView : DockPanel
 
     private void UpdateActions()
     {
-        bool selected = grid.SelectedIndex >= 0 && grid.SelectedIndex < Models.Count;
-        editButton.IsEnabled = selected;
-        removeButton.IsEnabled = selected;
-        currentButton.IsEnabled = selected && !Models[grid.SelectedIndex]!.B("vigente", true);
+        int index = SelectedModelIndex();
+        bool singleSelected = grid.SelectedItems.Count == 1 && index >= 0 && index < Models.Count;
+        editButton.IsEnabled = singleSelected;
+        removeButton.IsEnabled = grid.SelectedItems.Count > 0;
+        currentButton.IsEnabled = singleSelected && !Models[index]!.B("vigente", true);
     }
+
+    private int SelectedModelIndex() => grid.SelectedItem is DataRowView row
+        ? Convert.ToInt32(row.Row["__source_index"], System.Globalization.CultureInfo.InvariantCulture)
+        : -1;
 
     private Task Edit(int index)
     {
@@ -184,10 +196,11 @@ internal sealed class SiteIndexModelsView : DockPanel
 
     private Task ActivateSelected()
     {
-        if (grid.SelectedIndex < 0 || grid.SelectedIndex >= Models.Count) return Task.CompletedTask;
-        string id = Models[grid.SelectedIndex]!.S("codigo");
+        int selectedIndex = SelectedModelIndex();
+        if (selectedIndex < 0 || selectedIndex >= Models.Count) return Task.CompletedTask;
+        string id = Models[selectedIndex]!.S("codigo");
         for (int i = 0; i < Models.Count; i++)
-            if (Models[i] is JsonObject item && item.S("codigo") == id) item["vigente"] = i == grid.SelectedIndex;
+            if (Models[i] is JsonObject item && item.S("codigo") == id) item["vigente"] = i == selectedIndex;
         session.Touch();
         Refresh();
         return Task.CompletedTask;
@@ -195,13 +208,19 @@ internal sealed class SiteIndexModelsView : DockPanel
 
     private Task RemoveSelected()
     {
-        if (grid.SelectedIndex < 0 || grid.SelectedIndex >= Models.Count) return Task.CompletedTask;
-        var model = Models[grid.SelectedIndex]!;
-        if (!Ui.Confirm("Remover modelo de índice de sítio", $"Remover {model.S("name")} do catálogo?", "Remover", true)) return Task.CompletedTask;
-        Models.RemoveAt(grid.SelectedIndex);
+        int[] indices = grid.SelectedItems.Cast<DataRowView>()
+            .Select(row => Convert.ToInt32(row.Row["__source_index"], System.Globalization.CultureInfo.InvariantCulture))
+            .Distinct()
+            .OrderByDescending(index => index)
+            .ToArray();
+        if (indices.Length == 0) return Task.CompletedTask;
+        string names = string.Join(", ", indices.Take(3).Select(index => Models[index]?.S("name", Models[index]?.S("codigo") ?? "") ?? ""));
+        string suffix = indices.Length > 3 ? $" e mais {indices.Length - 3:N0}" : "";
+        if (!Ui.Confirm("Remover modelos de índice de sítio", $"Remover {indices.Length:N0} modelo(s) selecionado(s) do catálogo?\n\n{names}{suffix}", "Remover", true)) return Task.CompletedTask;
+        foreach (int index in indices) Models.RemoveAt(index);
         session.Touch();
         Refresh();
-        owner.Log("Modelo removido do catálogo de índice de sítio.");
+        owner.Log($"{indices.Length:N0} modelo(s) removidos do catálogo de índice de sítio.");
         return Task.CompletedTask;
     }
 }

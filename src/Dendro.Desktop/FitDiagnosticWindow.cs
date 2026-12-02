@@ -23,11 +23,35 @@ internal static class FitDiagnosticWindow
                 using var cursor = new TableCursor(new(session.Resolve(chart.S("path")), chart.S("sheet"), (int)chart.N("header_row", 1)));
                 var points = new RegressionEngine().Generate(cursor.Columns, cursor.Rows(), chart).Points;
                 var formula = new Formula(fit.S("formula"), ["x", "x1", "x2", "x3", "t", "b0", "b1", "b2", "b3"]);
-                return points.Where(p => !p.Excluded && p.Group == fit.S("group"))
-                    .Select(p => (Observed: p.Y, Estimated: formula.Evaluate(s => s switch
+                string objective = fit.S("objective_id", "ols");
+                double pExponent = fit.N("weight_exponent", 1);
+                double scale = objective == "projection"
+                    ? points.SelectMany(p => new[] { Math.Abs(p.ProjectionY1), Math.Abs(p.ProjectionY2) }).Where(double.IsFinite).DefaultIfEmpty(1).Max()
+                    : points.Select(p => Math.Abs(p.Y)).Where(double.IsFinite).DefaultIfEmpty(1).Max();
+                double tolerance = Math.Max(1, scale) * 1e-12;
+                double Evaluate(ChartPoint point, double age) => formula.Evaluate(s => s switch
+                {
+                    "x" or "x1" or "t" => age, "x2" => point.Input(1), "x3" => point.Input(2), _ => fit.N(s),
+                });
+                return points.Where(point => !point.Excluded && point.Group == fit.S("group"))
+                    .Where(point => objective switch
                     {
-                        "x" or "x1" or "t" => p.X, "x2" => p.Input(1), "x3" => p.Input(2), _ => fit.N(s),
-                    }))).Where(p => double.IsFinite(p.Estimated) && double.IsFinite(p.Observed)).ToArray();
+                        "wls" => pExponent == 0 || point.Y > tolerance,
+                        "relative" => Math.Abs(point.Y) > tolerance,
+                        "log" => point.Y > tolerance,
+                        "projection" => point.X > tolerance && point.ProjectionI2 > tolerance
+                            && point.ProjectionY1 > tolerance && point.ProjectionY2 > tolerance,
+                        _ => true,
+                    })
+                    .Select(point =>
+                    {
+                        double initial = Evaluate(point, point.X);
+                        double estimated = objective == "projection"
+                            ? initial > tolerance ? point.ProjectionY1 * Evaluate(point, point.ProjectionI2) / initial : double.NaN
+                            : initial;
+                        return (Observed: objective == "projection" ? point.ProjectionY2 : point.Y, Estimated: estimated);
+                    })
+                    .Where(pair => double.IsFinite(pair.Estimated) && double.IsFinite(pair.Observed)).ToArray();
             });
             if (pairs.Length < 3) throw new InvalidOperationException("Não há observações válidas suficientes para o diagnóstico.");
             if (pairs.Length != (int)fit.N("n")) throw new InvalidOperationException("Os dados atuais diferem do ajuste salvo. Ajuste novamente antes de abrir o diagnóstico.");
@@ -36,7 +60,7 @@ internal static class FitDiagnosticWindow
         var residuals = pairs.Select(p => p.Estimated - p.Observed).ToArray();
         var form = Ui.Form();
         form.Children.Add(Ui.Text(fit.S("group") + " · " + fit.S("model"), 18));
-        form.Children.Add(Ui.Text($"N = {pairs.Length:N0}    R² = {fit.N("r2"):0.####}    RMSE = {fit.N("rmse"):0.####}    Erro médio = {residuals.Average():0.####}"));
+        form.Children.Add(Ui.Text($"Objetivo: {fit.S("objective_name", "MQO")}    N = {pairs.Length:N0}    R² = {fit.N("r2"):0.####}    RMSE = {fit.N("rmse"):0.####}    MAE = {fit.N("mae"):0.####}    Bias = {fit.N("bias"):0.####}"));
         form.Children.Add(Ui.Text($"Diagnóstico: {fit.S("diagnostic_status", fit.S("status"))} · Algoritmo: {fit.S("algorithm", "legado")}"));
         form.Children.Add(Ui.Text($"Tentativas: {fit.N("starts_attempted"):N0} · Iterações: {fit.N("iterations"):N0} · Avaliações da fórmula: {fit.N("function_evaluations"):N0} · Tempo: {fit.N("elapsed_ms"):N0} ms"));
         form.Children.Add(Ui.Text($"Encerramento: {fit.S("termination_reason", "não registrado")}"));

@@ -26,6 +26,7 @@ internal sealed class PairedMeasurementsView : ToolFormView
     private readonly TextBlock status = Ui.Text("");
     private readonly TextBlock keySummary = Ui.Text("");
     private string[] treeKeyColumns = [], plotKeyColumns = [], standKeyColumns = [], lotKeyColumns = [], projectKeyColumns = [];
+    private string[] standBaseKeyColumns = [], lotBaseKeyColumns = [];
     private SourceChoice[] choices = [];
     private bool loading;
 
@@ -58,7 +59,7 @@ internal sealed class PairedMeasurementsView : ToolFormView
         }
         form.Children.Add(levelChoices);
         form.Children.Add(keySummary);
-        Ui.AddHelp(form, "Selecione um ou mais níveis. Árvore e parcela usam as chaves de Projeto > Configurações > Identificação. Talhão, lote e projeto usam as colunas correspondentes quando disponíveis, mantendo Contexto_ID para não misturar bases processadas. Uma tabela separada é criada para cada nível selecionado.");
+        Ui.AddHelp(form, "Selecione um ou mais níveis. Árvore, parcela, talhão e lote usam as chaves de Projeto > Configurações > Identificação. A data é removida da identidade para encontrar a mesma unidade em ocasiões distintas; a origem não é acrescentada automaticamente. Projeto usa Contexto_ID ou Grupo. Uma tabela separada é criada para cada nível selecionado.");
         Ui.Section(form, "Formato do resultado");
         Ui.Field(form, "Organização das medições", format);
         Ui.Field(form, "Pares longitudinais", pairing);
@@ -158,25 +159,35 @@ internal sealed class PairedMeasurementsView : ToolFormView
         if (plotKeyColumns.Length == 0 && columns.Contains("Parcela", StringComparer.Ordinal))
             plotKeyColumns = new[] { "Talhão", "Parcela", "Lote" }
                 .Where(key => columns.Contains(key, StringComparer.Ordinal)).ToArray();
-        string standColumn = new[] { Resolve(inputMap.S("talhao", "Talhão")), "Talhão", "talhao", "Stand" }
-            .FirstOrDefault(key => columns.Contains(key, StringComparer.Ordinal)) ?? "";
-        string lotColumn = new[] { Resolve(inputMap.S("lote", "Lote")), "Lote", "lote", "Lot" }
-            .FirstOrDefault(key => columns.Contains(key, StringComparer.Ordinal)) ?? "";
+        string[] ConfiguredKeys(string level, string fallback) =>
+            (config.At($"identificacao.{level}") is System.Text.Json.Nodes.JsonArray configured
+                ? configured.Select(node => Resolve(node!.GetValue<string>())).ToArray()
+                : [Resolve(fallback)])
+            .Distinct(StringComparer.Ordinal)
+            .Where(key => columns.Contains(key, StringComparer.Ordinal))
+            .ToArray();
+        standBaseKeyColumns = ConfiguredKeys("talhao", inputMap.S("talhao", "Talhão"));
+        lotBaseKeyColumns = ConfiguredKeys("lote", inputMap.S("lote", "Lote"));
         string[] contextColumns = new[] { "Contexto_ID", "Base_Origem", "Tipo_Inventario" }
             .Where(key => columns.Contains(key, StringComparer.Ordinal)).ToArray();
-        standKeyColumns = columns.Contains(standColumn, StringComparer.Ordinal)
-            ? contextColumns.Append(standColumn).Distinct(StringComparer.Ordinal).ToArray() : [];
-        lotKeyColumns = columns.Contains(lotColumn, StringComparer.Ordinal)
-            ? contextColumns.Append(lotColumn).Distinct(StringComparer.Ordinal).ToArray() : [];
         projectKeyColumns = contextColumns.Length > 0 ? contextColumns
             : columns.Contains("Grupo", StringComparer.Ordinal) ? ["Grupo"] : [];
+        standBaseKeyColumns = standBaseKeyColumns.Where(key => !excludedDates.Contains(key)).ToArray();
+        lotBaseKeyColumns = lotBaseKeyColumns.Where(key => !excludedDates.Contains(key)).ToArray();
+        UpdateKeySummary();
+        loading = false;
+        status.Text = columns.Length == 0 ? "A origem não tem colunas disponíveis." : "Chaves carregadas das configurações do projeto.";
+    }
+
+    private void UpdateKeySummary()
+    {
+        standKeyColumns = standBaseKeyColumns;
+        lotKeyColumns = lotBaseKeyColumns;
         keySummary.Text = "Chaves encontradas · árvore: " + FormatKeys(treeKeyColumns)
             + " · parcela: " + FormatKeys(plotKeyColumns)
             + " · talhão: " + FormatKeys(standKeyColumns)
             + " · lote: " + FormatKeys(lotKeyColumns)
             + " · projeto: " + FormatKeys(projectKeyColumns);
-        loading = false;
-        status.Text = columns.Length == 0 ? "A origem não tem colunas disponíveis." : "Chaves carregadas das configurações do projeto.";
     }
 
     private async Task Run()

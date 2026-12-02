@@ -75,6 +75,10 @@ public enum CommandIconKind
     TaperApplication,
     HypothesisTest,
     KMeans,
+    LidarPreprocessing,
+    RasterStdDev,
+    RasterCubicMean,
+    VolumePrediction,
 }
 
 public sealed class CommandIcon : FrameworkElement
@@ -110,6 +114,8 @@ public sealed class CommandIcon : FrameworkElement
         [CommandIconKind.Frontier] = Frozen("#169B8A"), [CommandIconKind.Statistics] = Frozen("#8262CE"),
         [CommandIconKind.Increments] = Frozen("#167DAD"), [CommandIconKind.Remove] = Frozen("#D64D73"),
         [CommandIconKind.Satellite] = Frozen("#1887B8"), [CommandIconKind.Multispectral] = Frozen("#4B9B50"),
+        [CommandIconKind.LidarPreprocessing] = Frozen("#1887B8"), [CommandIconKind.RasterStdDev] = Frozen("#B95375"), [CommandIconKind.RasterCubicMean] = Frozen("#8B63C7"),
+        [CommandIconKind.VolumePrediction] = Frozen("#277A68"),
     };
     private static readonly Dictionary<CommandIconKind, string[]> Paths = new()
     {
@@ -177,6 +183,10 @@ public sealed class CommandIcon : FrameworkElement
         [CommandIconKind.ApplyRegression] = ["M4 20 H21 M5 18 L10 13 14 15 20 5", "M16 5 H20 V9 M8 7 H12 M8 10 H11"],
         [CommandIconKind.NeuralNetwork] = ["M5 5 A2 2 0 1 0 5 9 A2 2 0 1 0 5 5 M5 15 A2 2 0 1 0 5 19 A2 2 0 1 0 5 15 M18 10 A2 2 0 1 0 18 14 A2 2 0 1 0 18 10", "M7 7 L16 11 M7 17 L16 13 M5 9 V15 M18 5 V9 M18 15 V19"],
         [CommandIconKind.KMeans] = ["M12 3 A2 2 0 1 0 12 7 A2 2 0 1 0 12 3 M4 16 A2 2 0 1 0 4 20 A2 2 0 1 0 4 16 M20 16 A2 2 0 1 0 20 20 A2 2 0 1 0 20 16", "M10 7 L6 16 M14 7 L18 16 M6 18 H18"],
+        [CommandIconKind.LidarPreprocessing] = ["M12 3 A2 2 0 1 0 12 7 A2 2 0 1 0 12 3 M12 6 L5 16 M12 6 V16 M12 6 L19 16 M3 20 H21", "M5 17 H5.1 M9 17 H9.1 M13 17 H13.1 M17 17 H17.1 M21 17 H21.1"],
+        [CommandIconKind.RasterStdDev] = ["M3 20 H21 M5 20 V15 H8 V20 M10 20 V8 H13 V20 M15 20 V12 H18 V20", "M4 12 C7 12 7 5 11 5 C15 5 15 14 20 14"],
+        [CommandIconKind.RasterCubicMean] = ["M12 3 L20 7 V17 L12 21 L4 17 V7 Z M4 7 L12 11 20 7 M12 11 V21", "M8 5 L16 9 M8 13 V17 M16 9 V13 M8 13 L12 15 L16 13"],
+        [CommandIconKind.VolumePrediction] = ["M3 20 H21 M5 19 V13 H8 V19 M11 19 V8 H14 V19 M17 19 V4 H20 V19", "M5 10 L9 6 13 8 19 3 M16 3 H19 V6"],
         [CommandIconKind.RandomForest] = ["M5 20 V11 M5 14 L2 11 M5 15 L8 12 M12 20 V8 M12 12 L9 9 M12 13 L15 10 M19 20 V11 M19 14 L16 11 M19 14 L22 11", "M12 8 C6 8 7 3 7 3 C11 3 12 5 12 8 M12 8 C13 3 18 3 18 3 C18 7 15 8 12 8"],
         [CommandIconKind.GradientBoosting] = ["M4 20 H21 M5 17 L10 13 14 10 20 5", "M16 5 H20 V9 M5 8 L9 5 M5 11 L9 8 M5 14 L9 11"],
         [CommandIconKind.SupportVectorMachine] = ["M3 20 H21 M4 17 L8 13 12 14 19 5", "M5 6 L7 8 M11 4 L13 6 M17 11 L19 13 M7 16 L9 18 M14 14 L16 16"],

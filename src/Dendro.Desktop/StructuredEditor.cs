@@ -12,6 +12,7 @@ internal sealed class StructuredEditor : ScrollViewer
     private readonly JsonNode value;
     private readonly string fieldName;
     private readonly bool growthInputs;
+    private readonly bool iconArrayActions;
     private readonly Func<Task<(string Path, string Sheet)?>>? spreadsheetPicker;
     private readonly Dictionary<string, TextBox> fields = new();
     private readonly List<Action> commit = new();
@@ -127,13 +128,15 @@ internal sealed class StructuredEditor : ScrollViewer
         JsonNode value,
         string fieldName = "",
         bool growthInputs = true,
-        Func<Task<(string Path, string Sheet)?>>? spreadsheetPicker = null
+        Func<Task<(string Path, string Sheet)?>>? spreadsheetPicker = null,
+        bool iconArrayActions = false
     )
     {
         this.value = value;
         this.fieldName = fieldName;
         this.growthInputs = growthInputs;
         this.spreadsheetPicker = spreadsheetPicker;
+        this.iconArrayActions = iconArrayActions;
         var form = Ui.Form();
         if (fieldName == "fallback_idade") Ui.AddHelp(form, "Somente para chaves ausentes no cadastro. Ex.: GNVIVI00518P10-003 → 01/06/2010; P89 → 01/06/1989. Com corte 30: 00–30 usam 2000; 31–99 usam 1900. Não inventa área efetiva nem outros atributos ausentes.");
         if (value is JsonObject obj)
@@ -656,21 +659,38 @@ internal sealed class StructuredEditor : ScrollViewer
                 window.ShowDialog();
             }
         }
-        form.Children.Add(Ui.Button("Adicionar", () => Edit(true)));
-        form.Children.Add(Ui.Button("Editar selecionado", () => Edit(false)));
-        form.Children.Add(
-            Ui.Button(
-                "Remover selecionado",
-                () =>
-                {
-                    if (list.SelectedIndex >= 0)
-                    {
-                        a.RemoveAt(list.SelectedIndex);
-                        Refresh();
-                    }
-                }
-            )
-        );
+        void RemoveSelected()
+        {
+            if (list.SelectedIndex >= 0)
+            {
+                a.RemoveAt(list.SelectedIndex);
+                Refresh();
+            }
+        }
+        if (iconArrayActions)
+        {
+            var actions = new WrapPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 4, 0, 0),
+            };
+            var addButton = Ui.IconButton("Adicionar entrada", CommandIconKind.Add, () => Edit(true));
+            var editButton = Ui.IconButton("Editar entrada selecionada", CommandIconKind.Rename, () => Edit(false));
+            var removeButton = Ui.IconButton("Remover entrada selecionada", CommandIconKind.Remove, RemoveSelected);
+            editButton.IsEnabled = removeButton.IsEnabled = list.SelectedIndex >= 0;
+            list.SelectionChanged += (_, _) =>
+                editButton.IsEnabled = removeButton.IsEnabled = list.SelectedIndex >= 0;
+            actions.Children.Add(addButton);
+            actions.Children.Add(editButton);
+            actions.Children.Add(removeButton);
+            form.Children.Add(actions);
+        }
+        else
+        {
+            form.Children.Add(Ui.Button("Adicionar", () => Edit(true)));
+            form.Children.Add(Ui.Button("Editar selecionado", () => Edit(false)));
+            form.Children.Add(Ui.Button("Remover selecionado", RemoveSelected));
+        }
         list.MouseDoubleClick += (_, _) => Edit(false);
     }
 

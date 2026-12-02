@@ -18,7 +18,7 @@ internal sealed class TaperModelsView : DockPanel
     private readonly Dictionary<string,CheckBox> models=new();
     private readonly TaperModel[] taperModels;
     private readonly DataGrid catalog=new();
-    private readonly Button exportSavedButton, removeSavedButton;
+    private readonly Button exportSavedButton, exportCatalogButton, removeSavedButton;
     private readonly TextBlock status=Ui.Text("");
     private readonly TextBlock catalogStatus=Ui.Text("");
     private Source[] sources=[];
@@ -34,7 +34,7 @@ internal sealed class TaperModelsView : DockPanel
         {
             var catalogHeader=new StackPanel{Margin=new Thickness(8,6,8,4)};
             catalogHeader.Children.Add(Ui.Text("Ajustes salvos de taper",22));
-            Ui.AddHelp(catalogHeader,"Catálogo do projeto para os ajustes de afilamento. Salve um modelo pelo botão direito sobre o ajuste nos resultados. Selecione uma linha para exportar os dados do ajuste ou removê-lo do catálogo.");
+            Ui.AddHelp(catalogHeader,"Catálogo do projeto para os ajustes de afilamento. Use Exportar tabela para salvar o catálogo inteiro; selecione uma linha para exportar os dados do ajuste ou removê-lo. Salve modelos pelo menu de contexto dos resultados.");
             header=catalogHeader;
         }
         else
@@ -65,12 +65,15 @@ internal sealed class TaperModelsView : DockPanel
         DockPanel.SetDock(footer,Dock.Bottom);host.Children.Add(footer);host.Children.Add(Ui.Scroll(form));
         var saved=new DockPanel();
         var actions=new WrapPanel{Margin=new Thickness(8,1,8,4)};
+        exportCatalogButton=Ui.IconButton("Exportar tabela XLSX",CommandIconKind.Export,()=>_=owner.Execute(()=>TableGridExport.Export(owner,catalog,"Ajustes_salvos_de_taper.xlsx")));
         exportSavedButton=Ui.IconButton("Exportar ajuste selecionado para XLSX",CommandIconKind.Export,()=>_=owner.Execute(ExportSaved));
         removeSavedButton=Ui.IconButton("Remover ajuste selecionado",CommandIconKind.Remove,()=>_=owner.Execute(RemoveSaved));
+        actions.Children.Add(exportCatalogButton);
         actions.Children.Add(exportSavedButton);actions.Children.Add(removeSavedButton);
         DockPanel.SetDock(actions,Dock.Top);saved.Children.Add(actions);
         catalogStatus.Margin=new Thickness(8,4,8,8);DockPanel.SetDock(catalogStatus,Dock.Bottom);saved.Children.Add(catalogStatus);
         catalog.AutoGenerateColumns=false;catalog.IsReadOnly=true;catalog.CanUserAddRows=false;catalog.SelectionMode=DataGridSelectionMode.Single;catalog.SelectionUnit=DataGridSelectionUnit.FullRow;catalog.MinColumnWidth=75;catalog.RowHeight=32;catalog.EnableColumnVirtualization=false;
+        DataGridClipboard.Attach(catalog);
         foreach(var column in new[]{("ID","ID",110d),("Modelo","Modelo",175d),("Grupo","Grupo",130d),("N","N",65d),("Árvores","Árvores",80d),("Status","Status",100d),("R²","R²",85d),("RMSE (cm)","RMSE (cm)",100d),("Bias (%)","Bias (%)",95d),("Coeficientes","Coeficientes",220d),("Origem","Origem",170d),("Data","Data",150d)})
             catalog.Columns.Add(new DataGridTextColumn{Header=column.Item1,Binding=new System.Windows.Data.Binding(column.Item2),Width=column.Item3});
         catalog.SelectionChanged+=(_,_)=>UpdateCatalogActions();saved.Children.Add(catalog);
@@ -147,6 +150,7 @@ internal sealed class TaperModelsView : DockPanel
         foreach(var fit in session.Meta.Arr("taper_fits").OfType<JsonObject>())
             table.Rows.Add(fit.S("id"),fit.S("name"),fit.S("group"),fit.N("n"),fit.N("trees"),fit.S("status"),fit["r2"]?.ToString(),fit["rmse"]?.ToString(),fit["bias_pct"]?.ToString(),fit["coefficients"]?.ToJsonString(),session.ContentName(fit.S("source_path")),DateLabel(fit.S("created")));
         catalog.ItemsSource=table.DefaultView;
+        exportCatalogButton.IsEnabled=table.Rows.Count>0;
         int count=session.Meta.Arr("taper_fits").Count;
         catalogStatus.Text=count==0
             ? "Nenhum ajuste salvo. Nos resultados, clique com o botão direito em um ajuste OK para salvá-lo no projeto."

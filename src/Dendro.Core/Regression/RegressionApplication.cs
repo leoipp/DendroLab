@@ -40,7 +40,7 @@ public static class RegressionApplication
         && fit.N("parameters") is >= 1 and <= 4
         && !string.IsNullOrWhiteSpace(fit.S("formula"));
 
-    public static SavedRegressionModel FromFit(JsonObject chart, JsonObject fit, string name)
+    public static SavedRegressionModel FromFit(JsonObject chart, JsonObject fit, string name, string? id = null)
     {
         if (!CanSave(fit))
             throw new InvalidDataException("Salve apenas um ajuste convergido com 1 a 3 variáveis e 1 a 4 coeficientes.");
@@ -53,7 +53,7 @@ public static class RegressionApplication
         if (sourcePredictors.Length < predictors)
             sourcePredictors = [.. sourcePredictors, .. Enumerable.Range(sourcePredictors.Length + 1, predictors - sourcePredictors.Length).Select(i => "x" + i)];
         var model = new SavedRegressionModel(
-            Guid.NewGuid().ToString("N"),
+            string.IsNullOrWhiteSpace(id) ? Guid.NewGuid().ToString("N") : id.Trim(),
             name.Trim(),
             predictors,
             fit.S("formula"),
@@ -128,8 +128,8 @@ public static class RegressionApplication
         bool projection = false
     )
     {
-        if (specifications.Count is < 1 or > 100)
-            throw new InvalidDataException("Selecione de 1 a 100 regressões para aplicar.");
+        if (specifications.Count is < 1 or > 1000)
+            throw new InvalidDataException("Selecione de 1 a 1.000 regressões para aplicar.");
         using var cursor = new TableCursor(source);
         var usedIds = new HashSet<string>(StringComparer.Ordinal);
         string[] outputHeaders = EnsureVisibleUniqueHeaders(cursor.Columns);

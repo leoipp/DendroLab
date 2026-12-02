@@ -161,7 +161,9 @@ internal static class ChartVisualDialog
         Range(lines, "Espessura das curvas", "visual_curve_width", 2.2, .5, 8, .1);
         foreach (var fit in draft.Arr("fits").OfType<JsonObject>())
         {
-            Ui.Section(lines, fit.S("group") + " · " + fit.S("model"));
+            string fitLabel = fit.S("group") + " · " + fit.S("model");
+            if (fit.S("objective_name").Length > 0) fitLabel += " · " + fit.S("objective_name");
+            Ui.Section(lines, fitLabel);
             Color(lines, "Cor", fit, "curve_color", Dendro.Core.Regression.FitDisplay.Color(fit));
             var dashed = new CheckBox { Content = "Linha tracejada", IsChecked = fit.B("line_dashed") };
             lines.Children.Add(dashed); dashed.Click += (_, _) => { fit["line_dashed"] = dashed.IsChecked == true; Changed(); };

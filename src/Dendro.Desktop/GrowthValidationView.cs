@@ -22,11 +22,23 @@ internal sealed class GrowthValidationView : ToolFormView
         public bool FromChart { get; init; }
         public string Path { get; init; } = "";
         public string Issue { get; init; } = "";
+        public string SiteIndexSymbol { get; init; } = "";
+        public string SiteIndexVariantIssue { get; init; } = "";
+        public bool IsSiteIndexVariant { get; init; }
     }
 
     private readonly MainWindow owner;
     private readonly ProjectSession session;
     private readonly ObservableCollection<CurveChoice> choices = new();
+    private CurveChoice[] sourceChoices = [];
+    private SiteIndexGuideValues[] siteIndexGuides = [];
+    private readonly ComboBox siteIndexGuide = new();
+    private readonly CheckBox confirmSiteIndex = new()
+    {
+        Content = "Confirmo que o IS usado pela equação corresponde à variável, à idade-base e à unidade da curva-guia.",
+        Margin = new Thickness(2, 3, 2, 6),
+    };
+    private readonly TextBlock siteIndexNotice = Ui.Text("", 12);
     private readonly DataGrid grid = new()
     {
         AutoGenerateColumns = false,
@@ -59,6 +71,12 @@ internal sealed class GrowthValidationView : ToolFormView
         form.Children.Add(owner.ToolHeader("ICA e IMA"));
         Ui.AddHelp(form, "Selecione modelos cadastrados em Crescimento e produção. As idades do intervalo e os incrementos do resultado são expressos em anos.");
         Ui.Section(form,"Curvas de origem");
+        var siteIndexPanel = new StackPanel();
+        Ui.Field(siteIndexPanel, "Referência de IS para curvas que usam IS", siteIndexGuide);
+        siteIndexPanel.Children.Add(confirmSiteIndex);
+        siteIndexPanel.Children.Add(siteIndexNotice);
+        form.Children.Add(siteIndexPanel);
+        siteIndexGuide.SelectionChanged += (_, _) => RefreshChoices();
         var check = new FrameworkElementFactory(typeof(CheckBox));
         check.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
         check.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
@@ -136,7 +154,7 @@ internal sealed class GrowthValidationView : ToolFormView
         }));
         actions.Children.Add(Ui.Button("Atualizar curvas disponíveis", Refresh));
         form.Children.Add(actions);
-        Ui.AddHelp(form, "Cada curva começa em um gráfico separado. Arraste uma curva sobre outra para reuni-las; ao arrastar uma selecionada, as curvas selecionadas do mesmo gráfico também são movidas.");
+        Ui.AddHelp(form, "Cada modelo começa em um gráfico separado. As nove opções de IS de um mesmo modelo e guia começam agrupadas para comparação; arraste curvas entre grupos para reorganizar os gráficos.");
         Ui.Section(form,"Intervalo e cálculo");
         var ages = new Grid();
         ages.ColumnDefinitions.Add(new ColumnDefinition());
@@ -157,13 +175,76 @@ internal sealed class GrowthValidationView : ToolFormView
 
     private void Refresh()
     {
+        sourceChoices = Available(session, includeChartFits: false);
+        siteIndexGuides = SiteIndexGuideCatalog.Load(session);
+        bool hasSiteIndexCurves = sourceChoices.Any(choice => choice.SiteIndexSymbol.Length > 0);
+        siteIndexGuide.ItemsSource = new[] { "Usar IS fixo salvo na equação" }
+            .Concat(siteIndexGuides.Select(guide => guide.Label)).ToArray();
+        if (siteIndexGuide.Items.Count > 0 && siteIndexGuide.SelectedIndex < 0)
+            siteIndexGuide.SelectedIndex = 0;
+        siteIndexGuide.IsEnabled = hasSiteIndexCurves && siteIndexGuides.Length > 0;
+        siteIndexGuide.Visibility = hasSiteIndexCurves ? Visibility.Visible : Visibility.Collapsed;
+        siteIndexNotice.Visibility = hasSiteIndexCurves && siteIndexGuides.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        siteIndexNotice.Text = siteIndexGuides.Length == 0
+            ? "Não há nove curvas-guia salvas com idade-base compatível. Reaplique as nove curvas em um gráfico e salve-o para disponibilizá-las aqui."
+            : "Ao escolher uma curva-guia, as equações com IS serão expandidas em até nove opções; marque quais deseja analisar.";
+        RefreshChoices();
+    }
+
+    private void RefreshChoices()
+    {
         choices.Clear();
         int index = 1;
-        foreach (var choice in Available(session, includeChartFits: false))
+        bool useGuide = siteIndexGuide.SelectedIndex > 0
+            && siteIndexGuide.SelectedIndex <= siteIndexGuides.Length;
+        SiteIndexGuideValues? guide = useGuide ? siteIndexGuides[siteIndexGuide.SelectedIndex - 1] : null;
+        confirmSiteIndex.Visibility = guide is null ? Visibility.Collapsed : Visibility.Visible;
+        if (guide is not null)
+            confirmSiteIndex.Content = $"Confirmo que o IS usado pela equação corresponde a {guide.SourceY} na idade-base {guide.BaseAgeYears:G6} anos e na mesma unidade.";
+
+        foreach (var choice in sourceChoices)
         {
-            choice.PlotGroup = $"Gráfico {index++}";
-            choices.Add(choice);
+            if (guide is not null && choice.SiteIndexSymbol.Length > 0)
+            {
+                string plotGroup = $"Gráfico {index++} · {choice.Name}";
+                for (int level = 0; level < guide.IndexValues.Length; level++)
+                {
+                    string curveName = $"{choice.Name} · IS {guide.IndexValues[level]:G6} · {guide.ClassNames[level]}, curva {guide.CurveNumbers[level]}";
+                    var fixedInputs = new Dictionary<string, double>(choice.Curve.FixedInputs ?? new Dictionary<string, double>(), StringComparer.Ordinal)
+                    {
+                        [choice.SiteIndexSymbol] = guide.IndexValues[level],
+                    };
+                    var curve = choice.Curve with { Name = curveName, FixedInputs = fixedInputs };
+                    choices.Add(new CurveChoice
+                    {
+                        Id = choice.Id + $":site-index:{siteIndexGuide.SelectedIndex - 1}:{level}",
+                        Name = curveName,
+                        PlotGroup = plotGroup,
+                        Curve = curve,
+                        FromChart = choice.FromChart,
+                        Path = choice.Path,
+                        Issue = choice.SiteIndexVariantIssue,
+                        SiteIndexSymbol = choice.SiteIndexSymbol,
+                        SiteIndexVariantIssue = choice.SiteIndexVariantIssue,
+                        IsSiteIndexVariant = true,
+                    });
+                }
+            }
+            else
+                choices.Add(new CurveChoice
+                {
+                    Id = choice.Id,
+                    Name = choice.Name,
+                    PlotGroup = $"Gráfico {index++}",
+                    Curve = choice.Curve,
+                    FromChart = choice.FromChart,
+                    Path = choice.Path,
+                    Issue = choice.Issue,
+                    SiteIndexSymbol = choice.SiteIndexSymbol,
+                    SiteIndexVariantIssue = choice.SiteIndexVariantIssue,
+                });
         }
+        grid.Items.Refresh();
     }
 
     private void GridMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -259,9 +340,11 @@ internal sealed class GrowthValidationView : ToolFormView
             var inputs = ModelDefinition.Inputs(model, true);
             var ageInputs = inputs.OfType<JsonObject>().Where(i => i.S("simbolo") == "t").ToArray();
             var input = ageInputs.Length == 1 ? ageInputs[0] : null;
+            var extraInputs = inputs.OfType<JsonObject>().Where(i => i.S("simbolo") != "t").ToArray();
+            string siteIndexSymbol = extraInputs.FirstOrDefault(i => i.S("coluna").Equals("IS", StringComparison.OrdinalIgnoreCase))?.S("simbolo") ?? "";
             var fixedInputs = new Dictionary<string, double>(StringComparer.Ordinal);
             var savedFixedInputs = model["fixed_inputs"] as JsonObject;
-            foreach (var extra in inputs.OfType<JsonObject>().Where(i => i.S("simbolo") != "t"))
+            foreach (var extra in extraInputs)
                 if (savedFixedInputs?[extra.S("simbolo")] is not null && double.IsFinite(savedFixedInputs.N(extra.S("simbolo"))))
                     fixedInputs[extra.S("simbolo")] = savedFixedInputs.N(extra.S("simbolo"));
             string unit = input?.S("coluna") switch
@@ -270,12 +353,17 @@ internal sealed class GrowthValidationView : ToolFormView
                 "idade_anos" => "anos",
                 _ => input?.S("unidade") ?? model.S("unidade_idade", "meses"),
             };
-            string issue =
+            string ageIssue =
                 input is null || unit is not ("anos" or "meses")
                     ? "ICA/IMA requer uma entrada t de idade, em anos ou meses."
-                    : inputs.OfType<JsonObject>().Any(i => i.S("simbolo") != "t" && !fixedInputs.ContainsKey(i.S("simbolo")))
-                        ? "As entradas adicionais precisam de valores fixos para comparar curvas."
                     : "";
+            string missingInputsIssue = extraInputs.Any(i => !fixedInputs.ContainsKey(i.S("simbolo")))
+                ? "As entradas adicionais precisam de valores fixos para comparar curvas."
+                : "";
+            string siteIndexVariantIssue = extraInputs.Any(i => i.S("simbolo") != siteIndexSymbol && !fixedInputs.ContainsKey(i.S("simbolo")))
+                ? "As demais entradas adicionais precisam de valores fixos para comparar curvas."
+                : "";
+            string issue = ageIssue.Length > 0 ? ageIssue : missingInputsIssue;
             string name =
                 model.S("codigo")
                 + " · "
@@ -289,6 +377,8 @@ internal sealed class GrowthValidationView : ToolFormView
                     Id = $"model:{model.S("codigo")}:{model.S("modelo")}:{model.N("ano")}:{equationIndex}",
                     Name = name,
                     Issue = issue,
+                    SiteIndexSymbol = siteIndexSymbol,
+                    SiteIndexVariantIssue = siteIndexVariantIssue,
                     Curve = new(
                         name,
                         ModelDefinition.FormulaText(model, true),
@@ -314,6 +404,8 @@ internal sealed class GrowthValidationView : ToolFormView
         var selected = choices.Where(c => c.Selected).ToArray();
         if (selected.Length is < 1 or > 12)
             throw new InvalidOperationException("Selecione de 1 a 12 curvas.");
+        if (selected.Any(choice => choice.IsSiteIndexVariant) && confirmSiteIndex.IsChecked != true)
+            throw new InvalidOperationException("Confirme que o IS da equação e a curva-guia usam a mesma variável, idade-base e unidade.");
         if (selected.Any(c => c.Issue.Length > 0))
             throw new InvalidOperationException(selected.First(c => c.Issue.Length > 0).Issue);
         owner.Progress.IsIndeterminate = true;

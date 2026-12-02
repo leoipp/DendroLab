@@ -21,7 +21,7 @@ internal static class SiteIndexFitRegistration
 
         string xColumn = chart.S("x"), yColumn = chart.S("y");
         int parameterCount = (int)fit.N("parameters");
-        var id = Ui.Input("SI-" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant());
+        var id = Ui.Input(ChartView.DefaultEquationId(chart));
         var name = Ui.Input(fit.S("model", "Curva-guia") + " · " + yColumn);
         var modelName = Ui.Input(fit.S("model", "Personalizado"));
         var year = Ui.Input(DateTime.Now.Year.ToString());

@@ -162,6 +162,23 @@ public partial class MainWindow : Window
             { ToolsPane.Show(); ShowTools(); ToolSearch.Focus(); e.Handled = true; }
             else if (e.Key == Key.L && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
             { ContentsPane.Show(); ContentSearch.Focus(); e.Handled = true; }
+            else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Alt)
+                && e.Key is Key.Up or Key.Down
+                && !IsTextInputFocused())
+            {
+                ContentsPane.Show();
+                foreach (var node in ContentsDescendants(ContentsTree)) node.IsExpanded = e.Key == Key.Up;
+                e.Handled = true;
+            }
+            else if (e.Key == Key.T && Keyboard.Modifiers == ModifierKeys.Control
+                && !IsTextInputFocused()
+                && ContentsTree.SelectedItem is TreeViewItem { Tag: string shapePath }
+                && Path.GetExtension(shapePath).Equals(".shp", StringComparison.OrdinalIgnoreCase)
+                && Session.Files.Contains(shapePath, StringComparer.OrdinalIgnoreCase))
+            {
+                _ = Execute(() => OpenVectorAttributeTable(shapePath));
+                e.Handled = true;
+            }
             else if (e.Key == Key.Escape && chartFullScreen)
             { ExitChartFullScreen(); e.Handled = true; }
             else if (e.Key == Key.F1 && Keyboard.Modifiers == ModifierKeys.Control)
@@ -177,6 +194,16 @@ public partial class MainWindow : Window
             else if (e.Key == Key.Escape && !RibbonPinned && RibbonExpanded)
             { SetRibbonExpanded(false); e.Handled = true; }
         };
+    }
+
+    private static bool IsTextInputFocused() =>
+        Keyboard.FocusedElement is TextBoxBase or PasswordBox
+        || Keyboard.FocusedElement is ComboBox { IsEditable: true };
+
+    internal void SetContentsExpanded(bool expanded)
+    {
+        ContentsPane.Show();
+        foreach (var node in ContentsDescendants(ContentsTree)) node.IsExpanded = expanded;
     }
 
     internal static Size MinimumSizeForWorkArea(Size requestedMinimum, Size workArea) =>
@@ -218,7 +245,7 @@ public partial class MainWindow : Window
         ChartFullScreenChanged?.Invoke(false);
     }
 
-    internal async Task Execute(Func<Task> action)
+    internal async Task Execute(Func<Task> action, bool keepToolEnabled = false)
     {
         if (busy || closing)
             return;
@@ -231,7 +258,7 @@ public partial class MainWindow : Window
         SetProgress(0);
         Progress.IsIndeterminate = true;
         ProgressPercent.Text = "…";
-        RefreshEnabled();
+        RefreshEnabled(keepToolEnabled);
         bool succeeded = false;
         try
         {
@@ -300,20 +327,23 @@ public partial class MainWindow : Window
     }
 
     private void CancelOperationClick(object sender, RoutedEventArgs e)
+        => CancelCurrentOperation();
+
+    internal void CancelCurrentOperation()
     {
         operationCancellation?.Cancel();
         CancelOperationButton.IsEnabled = false;
         StatusText.Text = "Cancelando operação…";
     }
 
-    private void RefreshEnabled()
+    private void RefreshEnabled(bool keepToolEnabled = false)
     {
-        DockManager.IsEnabled = !busy;
+        DockManager.IsEnabled = !busy || keepToolEnabled;
         foreach (
-            var b in new[] { SaveButton, SaveAsButton, CompactButton, SettingsButton, TaperButton, VolumeButton, GrowthButton, SiteIndexButton, SavedRegressionsButton, GISButton }
+            var b in new[] { SaveButton, SaveAsButton, CompactButton, SettingsButton, TaperButton, VolumeButton, GrowthButton, SiteIndexButton, SavedRegressionsButton, GISButton, IdentifyRasterButton }
         )
             b.IsEnabled = Session.IsOpen && !busy;
-        ToolContent.IsEnabled = Session.IsOpen && !busy;
+        ToolContent.IsEnabled = Session.IsOpen && (!busy || keepToolEnabled);
         ContentsTree.IsEnabled = Session.IsOpen && !busy;
         AddDataButton.IsEnabled = Session.IsOpen && !busy;
     }
@@ -571,6 +601,26 @@ public partial class MainWindow : Window
         if (!Session.IsOpen || gisSourcePopup == null) return;
         gisSourceCloseTimer.Stop();
         gisSourcePopup.IsOpen = true;
+    }
+
+    private GisView? ActiveGisView()
+    {
+        foreach (var pair in gisViews)
+            if (documents.TryGetValue("gis:" + pair.Key, out LayoutDocument? document) && document.IsActive)
+                return pair.Value;
+        return gisViews.Values.LastOrDefault();
+    }
+
+    private void IdentifyRasterClick(object sender, RoutedEventArgs e)
+    {
+        GisView? view = ActiveGisView();
+        if (view == null)
+        {
+            Ui.Alert("Mapa não aberto", "Abra um mapa GIS para identificar valores de raster.", Ui.MessageTone.Warning);
+            return;
+        }
+        view.ToggleIdentifyMode();
+        IdentifyRasterButton.Content = view.IdentifyMode ? "Desativar identificador" : "Identificar pixel";
     }
 
     private void GISButtonMouseEnter(object sender, System.Windows.Input.MouseEventArgs e) => ShowGisSourceMenu();
@@ -919,6 +969,7 @@ public partial class MainWindow : Window
                     Session.Touch();
                 });
             }
+            if (IsRasterPath(path)) ConfigureRasterLegend(item, path);
             bool missingSource = !ContentAvailable(path);
             ShellVisuals.SetMissing(item, missingSource);
             item.ToolTip = missingSource
@@ -972,6 +1023,8 @@ public partial class MainWindow : Window
                 Menu(item, "Testes estatísticos…", CommandIconKind.Statistics, () => OpenStatistics(false, path));
             }
             string? itemGroupType = ContentGroupType(Session, path);
+            if (Path.GetExtension(path).Equals(".shp", StringComparison.OrdinalIgnoreCase) && !missingSource)
+                Menu(item, "Clip…", CommandIconKind.SaveAs, () => ClipLayer(path));
             if (itemGroupType == "vector" && !missingSource)
             {
                 Menu(item, "Simbologia…", CommandIconKind.Settings, async () =>
@@ -987,10 +1040,23 @@ public partial class MainWindow : Window
             if (IsRasterPath(path) && !missingSource)
             {
                 Menu(item, "Abrir no mapa", CommandIconKind.Map, () => OpenGISForLayer(path));
+                if (Path.GetExtension(path) is string rasterExtension
+                    && (rasterExtension.Equals(".asc", StringComparison.OrdinalIgnoreCase)
+                        || rasterExtension.Equals(".tif", StringComparison.OrdinalIgnoreCase)
+                        || rasterExtension.Equals(".tiff", StringComparison.OrdinalIgnoreCase)))
+                    Menu(item, "Simbologia raster…", CommandIconKind.Settings, async () =>
+                    {
+                        RasterDisplayStyle current = RasterDisplayStyleStore.Load(Session, path);
+                        RasterDisplayStyle? style = RasterDisplayStyleDialog.Show(this, Session.Resolve(path), current);
+                        if (style == null) return;
+                        RasterDisplayStyleStore.Save(Session, path, style);
+                        RefreshTree();
+                        foreach (var view in gisViews.Values) await view.RefreshRasterStyle(path);
+                    });
                 if (Path.GetExtension(path).Equals(".asc", StringComparison.OrdinalIgnoreCase))
                     Menu(item, "Salvar como GeoTIFF…", CommandIconKind.SaveAs, () => ExportAsciiGeoTiff(path));
                 if (Path.GetExtension(path) is string ext && (ext.Equals(".asc", StringComparison.OrdinalIgnoreCase) || ext.Equals(".tif", StringComparison.OrdinalIgnoreCase) || ext.Equals(".tiff", StringComparison.OrdinalIgnoreCase)))
-                    Menu(item, "Recortar por shapefile…", CommandIconKind.SaveAs, () => ClipRasterByShape(path));
+                    Menu(item, "Clip…", CommandIconKind.SaveAs, () => ClipLayer(path));
             }
             if ((itemGroupType is "spreadsheet" or "vector") && !processingOutput) AddMoveToGroupMenu(item, path, itemGroupType);
             item.ContextMenu.Items.Add(new Separator());
@@ -1418,13 +1484,21 @@ public partial class MainWindow : Window
             if (vectorOnly ? !Path.GetExtension(path).Equals(".shp", StringComparison.OrdinalIgnoreCase)
                 : !IsGisLayer(path))
                 throw new InvalidDataException("Selecione um raster ASCII (.asc), TIFF ou um shapefile (.shp).");
-        foreach (string path in selected.Where(path => Path.GetExtension(path).Equals(".asc", StringComparison.OrdinalIgnoreCase)))
+        foreach (string path in selected.Where(path => Path.GetExtension(path) is string ext
+            && (ext.Equals(".asc", StringComparison.OrdinalIgnoreCase) || ext.Equals(".tif", StringComparison.OrdinalIgnoreCase) || ext.Equals(".tiff", StringComparison.OrdinalIgnoreCase))))
         {
             if (Session.Meta.Obj("gis_layer_epsg")[path] is JsonValue saved && saved.TryGetValue<int>(out _)) continue;
+            bool needsEpsg = Path.GetExtension(path).Equals(".asc", StringComparison.OrdinalIgnoreCase);
+            if (!needsEpsg)
+            {
+                try { needsEpsg = GeoTiffReader.ReadNumericRasterMetadata(path, allowMissingCrs: true).Epsg == 0; }
+                catch (Exception ex) when (ex is NotSupportedException or IOException) { continue; }
+            }
+            if (!needsEpsg) continue;
             var epsgInput = Ui.Input();
             var panel = new StackPanel { Margin = new Thickness(18) };
-            panel.Children.Add(Ui.Text($"O arquivo {Path.GetFileName(path)} não informa o sistema de coordenadas. Informe o código EPSG para posicionar o raster no mapa e gravar o GeoTIFF."));
-            panel.Children.Add(Ui.Text("Código EPSG (por exemplo, 4326, 3857 ou UTM WGS84):"));
+            panel.Children.Add(Ui.Text($"O arquivo {Path.GetFileName(path)} não informa um EPSG reconhecido. Informe o código EPSG verdadeiro para posicionar o raster no mapa. Essa atribuição não reprojeta nem altera as coordenadas."));
+            panel.Children.Add(Ui.Text("Código EPSG (por exemplo, 4326, 3857, UTM WGS84 ou SIRGAS 2000 / UTM):"));
             panel.Children.Add(epsgInput);
             var dialog = Ui.Dialog("Sistema de coordenadas do ASCII", panel, 520, 250);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
@@ -1433,8 +1507,8 @@ public partial class MainWindow : Window
             panel.Children.Add(buttons);
             if (dialog.ShowDialog() != true) return;
             if (!int.TryParse(epsgInput.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int epsg)
-                || !(epsg == 4326 || epsg == 3857 || epsg is >= 32601 and <= 32660 or >= 32701 and <= 32760))
-                throw new InvalidDataException("EPSG inválido. Use EPSG:4326, EPSG:3857 ou UTM WGS84 (32601–32660/32701–32760).");
+                || !RasterEpsgAssignment.IsSupportedEpsg(epsg))
+                throw new InvalidDataException("EPSG inválido. Use EPSG:4326, EPSG:3857, UTM WGS84 (32601–32660/32701–32760) ou SIRGAS 2000 / UTM 18S–25S (31978–31985).");
             Session.Meta.Obj("gis_layer_epsg")[path] = epsg;
         }
         var map = FindGisMap(mapId)!;
@@ -1448,7 +1522,8 @@ public partial class MainWindow : Window
         Session.Touch();
         foreach (string path in selected) sourceAvailability.Remove(path);
         RevealAddedContents(selected);
-        await OpenGIS(mapId, selected.LastOrDefault());
+        if (gisViews.TryGetValue(mapId, out var currentView)) await currentView.Initialize(selected.LastOrDefault());
+        else await OpenGIS(mapId, selected.LastOrDefault());
         Log($"{selected.Length:N0} camada(s) adicionada(s) a {map.S("name")}.");
     }
 
@@ -1474,52 +1549,137 @@ public partial class MainWindow : Window
         Log($"GeoTIFF exportado: {output}");
     }
 
-    private async Task ChooseRasterAndClip()
+    private Task ChooseRasterAndClip()
     {
-        string[] rasters = Session.Files.Where(path =>
-            Path.GetExtension(path).Equals(".asc", StringComparison.OrdinalIgnoreCase)
-            || Path.GetExtension(path).Equals(".tif", StringComparison.OrdinalIgnoreCase)
-            || Path.GetExtension(path).Equals(".tiff", StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (rasters.Length == 0)
-            throw new InvalidOperationException("Adicione primeiro um raster ASCII ou GeoTIFF ao projeto.");
-
-        string[] labels = rasters.Select(path => $"{Session.ContentName(path)} — {path}").ToArray();
-        var selection = Ui.Combo(labels, labels[0]);
-        var panel = new StackPanel { Margin = new Thickness(18) };
-        panel.Children.Add(Ui.Text("Escolha o raster que será recortado por cada polígono do shapefile."));
-        Ui.Field(panel, "Raster do projeto", selection);
-        var dialog = Ui.Dialog("Recortar raster por shapefile", panel, 650, 220);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
-        buttons.Children.Add(Ui.Button("Cancelar", () => dialog.DialogResult = false));
-        buttons.Children.Add(Ui.Button("Continuar", () => dialog.DialogResult = true, Ui.ActionEmphasis.Primary));
-        panel.Children.Add(buttons);
-        if (dialog.ShowDialog() == true && selection.SelectedIndex >= 0)
-            await ClipRasterByShape(rasters[selection.SelectedIndex]);
+        SetTool(new ClipView(this));
+        return Task.CompletedTask;
     }
 
-    private async Task ClipRasterByShape(string rasterPath)
+    private async Task GenerateLidarRaster(string metricName)
     {
-        string? shapePath = Ui.PickFile("Shapefile (*.shp)|*.shp");
-        if (shapePath == null) return;
-        shapePath = Path.GetFullPath(shapePath);
+        string? input = Ui.PickFile("Pontos XYZ ou LAS|*.txt;*.csv;*.xyz;*.pts;*.las;*.laz|Todos os arquivos|*.*");
+        if (input == null) return;
+        input = Path.GetFullPath(input);
+        var options = LidarRasterDialog.Show(this, metricName, input);
+        if (options == null) return;
+        var metric = metricName == "Desvio padrão da elevação" ? LidarRasterMetric.StandardDeviation : LidarRasterMetric.CubicMean;
+        var result = await Task.Run(() => LidarRasterizer.Generate(options, metric));
+        string suffix = string.IsNullOrWhiteSpace(options.Suffix) ? metric == LidarRasterMetric.StandardDeviation ? "_stddev" : "_cubmean" : options.Suffix.Trim();
+        string stem = Path.GetFileNameWithoutExtension(input) + suffix;
+        var outputs = new List<string>();
+        if (options.Format is LidarRasterFormat.GeoTiff or LidarRasterFormat.Both) outputs.Add(Path.Combine(options.OutputFolder, stem + ".tif"));
+        if (options.Format is LidarRasterFormat.Ascii or LidarRasterFormat.Both) outputs.Add(Path.Combine(options.OutputFolder, stem + ".asc"));
+        string? mapId = null;
+        if (Session.IsOpen)
+        {
+            foreach (string output in outputs)
+            {
+                string fullPath = Path.GetFullPath(output);
+                if (!Session.Files.Contains(fullPath, StringComparer.OrdinalIgnoreCase)) Session.Meta.Arr("files").Add(JsonValue.Create(fullPath));
+                if (Path.GetExtension(fullPath).Equals(".asc", StringComparison.OrdinalIgnoreCase))
+                    Session.Meta.Obj("gis_layer_epsg")[fullPath] = options.Epsg;
+                if (Path.GetExtension(fullPath).Equals(".tif", StringComparison.OrdinalIgnoreCase))
+                {
+                    mapId ??= EnsureGisMapForLayer(fullPath);
+                    if (FindGisMap(mapId) is JsonObject map
+                        && !map.Arr("layers").Any(layer => string.Equals(layer?.GetValue<string>(), fullPath, StringComparison.OrdinalIgnoreCase)))
+                        map.Arr("layers").Add(JsonValue.Create(fullPath));
+                }
+            }
+            Session.Touch();
+            RevealAddedContents(outputs.ToArray());
+            if (mapId != null) await OpenGIS(mapId, outputs.First(path => Path.GetExtension(path).Equals(".tif", StringComparison.OrdinalIgnoreCase)));
+        }
+        string label = metricName == "Desvio padrão da elevação" ? "Desvio padrão amostral" : "Média cúbica";
+        Ui.Alert("Raster concluído", $"{label}: {result.PointsRead:N0} pontos lidos, {result.ValidCells:N0} células válidas, grade {result.Width:N0} × {result.Height:N0}.\n\n{string.Join("\n", outputs)}", Ui.MessageTone.Information);
+        Log($"{label} LiDAR concluído: {result.PointsRead:N0} pontos e {result.ValidCells:N0} células válidas.");
+    }
+
+    internal async Task RegisterRasterOutputs(RasterMosaicOutput[] outputs, string description)
+    {
+        if (outputs.Length == 0 || !Session.IsOpen) return;
+        string? mapId = null;
+        string? firstMappedOutput = null;
+        foreach (RasterMosaicOutput output in outputs)
+        {
+            string fullPath = Path.GetFullPath(output.Path);
+            if (!Session.Files.Contains(fullPath, StringComparer.OrdinalIgnoreCase)) Session.Meta.Arr("files").Add(JsonValue.Create(fullPath));
+            if (Path.GetExtension(fullPath) is string extension
+                && (extension.Equals(".tif", StringComparison.OrdinalIgnoreCase) || extension.Equals(".tiff", StringComparison.OrdinalIgnoreCase)))
+            {
+                if (output.Epsg > 0)
+                {
+                    Session.Meta.Obj("gis_layer_epsg")[fullPath] = output.Epsg;
+                    mapId ??= EnsureGisMapForLayer(fullPath);
+                    firstMappedOutput ??= fullPath;
+                    if (FindGisMap(mapId) is JsonObject map
+                        && !map.Arr("layers").Any(layer => string.Equals(layer?.GetValue<string>(), fullPath, StringComparison.OrdinalIgnoreCase)))
+                        map.Arr("layers").Add(JsonValue.Create(fullPath));
+                }
+            }
+        }
+        Session.Touch(); RevealAddedContents(outputs.Select(output => output.Path).ToArray());
+        if (mapId != null && firstMappedOutput != null) await OpenGIS(mapId, firstMappedOutput);
+        Log($"{description}: {outputs.Length:N0} GeoTIFF(s) registrados no projeto.");
+    }
+
+    internal async Task RegisterVolumePredictionOutputs(string[] outputs, int epsg)
+    {
+        if (outputs.Length == 0) return;
+        string? mapId = null;
+        if (Session.IsOpen)
+        {
+            foreach (string output in outputs)
+            {
+                string fullPath = Path.GetFullPath(output);
+                if (!Session.Files.Contains(fullPath, StringComparer.OrdinalIgnoreCase))
+                    Session.Meta.Arr("files").Add(JsonValue.Create(fullPath));
+                if (Path.GetExtension(fullPath).Equals(".tif", StringComparison.OrdinalIgnoreCase)
+                    || Path.GetExtension(fullPath).Equals(".tiff", StringComparison.OrdinalIgnoreCase))
+                {
+                    Session.Meta.Obj("gis_layer_epsg")[fullPath] = epsg;
+                    mapId ??= EnsureGisMapForLayer(fullPath);
+                    if (FindGisMap(mapId) is JsonObject map
+                        && !map.Arr("layers").Any(layer => string.Equals(layer?.GetValue<string>(), fullPath, StringComparison.OrdinalIgnoreCase)))
+                        map.Arr("layers").Add(JsonValue.Create(fullPath));
+                }
+            }
+            Session.Touch();
+            RevealAddedContents(outputs);
+            string? firstRaster = outputs.FirstOrDefault(path => Path.GetExtension(path).Equals(".tif", StringComparison.OrdinalIgnoreCase)
+                || Path.GetExtension(path).Equals(".tiff", StringComparison.OrdinalIgnoreCase));
+            if (mapId != null && firstRaster != null) await OpenGIS(mapId, firstRaster);
+        }
+        Log($"Saídas da predição VTCC salvas: {string.Join(", ", outputs.Select(Path.GetFileName))}.");
+    }
+
+    private Task ClipLayer(string layerPath)
+    {
+        SetTool(new ClipView(this, layerPath));
+        return Task.CompletedTask;
+    }
+
+    internal async Task RunRasterShapeClip(string rasterPath, RasterShapeClipOptions options)
+    {
+        string shapePath = options.ShapePath;
         string resolvedRaster = Session.Resolve(rasterPath);
         int epsgOverride = Session.Meta.Obj("gis_layer_epsg")[rasterPath]?.GetValue<int>() ?? 0;
+        var progress = StartTableOperation("Recortando raster por shapefile…");
+        CancellationToken token = OperationCancellation;
+        progress.Report(new TableProgress(5, "Lendo raster e shapefile…"));
         var input = await Task.Run(() =>
         {
             var raster = GeoTiffReader.ReadNumericRaster(resolvedRaster, epsgOverride);
             var dbf = DbfTable.Read(Path.ChangeExtension(shapePath, ".dbf"));
             var shapes = ShapefileReader.Read(shapePath, Path.GetFileNameWithoutExtension(shapePath));
             return (raster, dbf, shapes);
-        });
+        }, token);
         if (input.dbf.Fields.Count == 0) throw new InvalidDataException("O DBF do shapefile não contém campos para nomear os arquivos.");
-        string defaultFolder = Path.Combine(Path.GetDirectoryName(resolvedRaster) ?? Environment.CurrentDirectory,
-            Path.GetFileNameWithoutExtension(resolvedRaster) + "_recortes");
-        var options = RasterShapeClipDialog.Show(this, rasterPath,
-            input.dbf.Fields.Select(field => field.Name).ToArray(), shapePath, defaultFolder);
-        if (options == null) return;
+        progress.Report(new TableProgress(25, "Recortando cada polígono…"));
         var outputs = await Task.Run(() => RasterShapeClipper.Clip(input.raster.Grid, input.raster.Epsg,
             input.shapes, input.dbf, options.FieldIndex, options.OutputFolder, options.Crop, options.AllTouched,
-            options.Prefix, options.Suffix, options.NoData));
+            options.Prefix, options.Suffix, options.NoData), token);
+        progress.Report(new TableProgress(90, "Registrando GeoTIFFs no projeto…"));
         if (outputs.Count == 0)
         {
             Ui.Alert("Recorte sem resultados", "Nenhuma feição intersecta o raster com pixels válidos.", Ui.MessageTone.Warning);
@@ -1537,6 +1697,7 @@ public partial class MainWindow : Window
         Session.Touch();
         RevealAddedContents(outputs.Select(output => output.Path).ToArray());
         if (mapId != null) await OpenGIS(mapId, outputs[^1].Path);
+        progress.Report(new TableProgress(100, "Recorte concluído."));
         Ui.Alert("Recorte concluído", $"Criados {outputs.Count:N0} GeoTIFF(s) em {options.OutputFolder}.", Ui.MessageTone.Information);
         Log($"Recorte raster concluído: {outputs.Count:N0} feições exportadas.");
     }
@@ -2253,7 +2414,8 @@ public partial class MainWindow : Window
             ("Gráficos e modelos", ["Gráficos", "Ajuste de regressão", "Ajuste de taper", "Aplicar taper", "Aplicar regressões", "Ajustar rede neural", "Ajustar Random Forest", "Ajustar Gradient Boosting", "Ajustar SVR", "Fronteira de eficiência"]),
             ("Comparar e validar", ["Comparar curvas de produção", "ICA e IMA", "Testes estatísticos", "Validação de modelos", "Isolation Forest", "K-means"]),
             ("Planejamento de campo", ["Amostragem"]),
-            ("Mapa e satélite", ["Recortar raster por shapefile", "Imagens NOAA", "Imagens Sentinel-2", "Catálogo temporal Sentinel-2", "Série de pixels Sentinel-2", "Explorar série temporal Sentinel-2"]),
+            ("LiDAR e raster", ["Pré-processamento LiDAR", "Detecção de árvores individuais (ITS)", "Desvio padrão da elevação", "Média cúbica da elevação", "Predição de volume LiDAR", "Mosaicar GeoTIFFs", "Definir EPSG de GeoTIFF", "Clip"]),
+            ("Mapa e satélite", ["Imagens NOAA", "Imagens Sentinel-2", "Catálogo temporal Sentinel-2", "Série de pixels Sentinel-2", "Explorar série temporal Sentinel-2"]),
         };
         foreach (var (groupTitle, groupTools) in toolGroups)
         {
@@ -2297,7 +2459,14 @@ public partial class MainWindow : Window
                         "K-means" => "Agrupe observações numéricas e compare o número de grupos com elbow (inertia) e silhouette.",
                         "Imagens NOAA" => "Baixe imagens NOAA em RGB natural ou NDVI no mapa do projeto.",
                         "Imagens Sentinel-2" => "Busque cenas Copernicus e gere RGB natural, falso colorido ou índices espectrais com máscara de nuvens.",
-                        "Recortar raster por shapefile" => "Recorte um raster por cada polígono de um shapefile e salve GeoTIFFs nomeados pelo DBF.",
+                        "Clip" => "Recorte pontos, polígonos ou rasters usando polígonos de um shapefile.",
+                        "Mosaicar GeoTIFFs" => "Combine rasters GeoTIFF alinhados, trate sobreposições e gere mosaicos em lote por sufixo.",
+                        "Definir EPSG de GeoTIFF" => "Gere cópias dos GeoTIFFs com um EPSG atribuído, mantendo os arquivos originais.",
+                        "Pré-processamento LiDAR" => "Execute as etapas de processamento LAStools em lotes de projetos com arquivos LAZ.",
+                        "Detecção de árvores individuais (ITS)" => "Detecte ápices em LAS/LAZ normalizados usando superfície P85, blocos com buffer e supressão de duplicatas.",
+                        "Desvio padrão da elevação" => "Agregue pontos XYZ por célula e calcule o desvio padrão amostral da elevação. Aceita arquivos de texto e LAS sem compressão.",
+                        "Média cúbica da elevação" => "Agregue pontos XYZ por célula e calcule a raiz cúbica da média dos cubos das elevações. Aceita arquivos de texto e LAS sem compressão.",
+                        "Predição de volume LiDAR" => "Aplique um Random Forest do Mestrado aos rasters LiDAR e gere VTCC estimado e incerteza espacial.",
                         _ => null,
                     },
                     IsEnabled = tool switch
@@ -2344,7 +2513,14 @@ public partial class MainWindow : Window
                     "Isolation Forest" => CommandIconKind.Anomaly,
                     "K-means" => CommandIconKind.KMeans,
                     "Imagens NOAA" => CommandIconKind.Satellite,
-                    "Recortar raster por shapefile" => CommandIconKind.SaveAs,
+                    "Clip" => CommandIconKind.SaveAs,
+                    "Mosaicar GeoTIFFs" => CommandIconKind.Merge,
+                    "Definir EPSG de GeoTIFF" => CommandIconKind.Map,
+                    "Pré-processamento LiDAR" => CommandIconKind.LidarPreprocessing,
+                    "Detecção de árvores individuais (ITS)" => CommandIconKind.LidarPreprocessing,
+                    "Desvio padrão da elevação" => CommandIconKind.RasterStdDev,
+                    "Média cúbica da elevação" => CommandIconKind.RasterCubicMean,
+                    "Predição de volume LiDAR" => CommandIconKind.VolumePrediction,
                     "Imagens Sentinel-2" => CommandIconKind.Multispectral,
                     "Catálogo temporal Sentinel-2" => CommandIconKind.TemporalCatalog,
                     "Série de pixels Sentinel-2" => CommandIconKind.PixelSeries,
@@ -2393,8 +2569,20 @@ public partial class MainWindow : Window
                 return;
             if ((string)i.Tag == "Imagens NOAA")
                 SetTool(new NoaaNdviView(this, Session));
-            else if ((string)i.Tag == "Recortar raster por shapefile")
+            else if ((string)i.Tag == "Clip")
                 await Execute(ChooseRasterAndClip);
+            else if ((string)i.Tag == "Mosaicar GeoTIFFs")
+                SetTool(new RasterMosaicView(this));
+            else if ((string)i.Tag == "Definir EPSG de GeoTIFF")
+                SetTool(new RasterEpsgAssignmentView(this));
+            else if ((string)i.Tag == "Pré-processamento LiDAR")
+                SetTool(new LidarPipelineView(this));
+            else if ((string)i.Tag == "Detecção de árvores individuais (ITS)")
+                SetTool(new LidarTreeDetectionView(this));
+            else if ((string)i.Tag is "Desvio padrão da elevação" or "Média cúbica da elevação")
+                await Execute(() => GenerateLidarRaster((string)i.Tag));
+            else if ((string)i.Tag == "Predição de volume LiDAR")
+                SetTool(new VolumePredictionView(this));
             else if ((string)i.Tag == "Imagens Sentinel-2")
                 SetTool(new Sentinel2NdviView(this, Session));
             else if ((string)i.Tag == "Explorar série temporal Sentinel-2")
@@ -2651,12 +2839,12 @@ public partial class MainWindow : Window
             && ReferenceEquals(existing.Content, existingView))
         {
             existing.IsActive = true;
-            existingView.SetLayerPaths(mapInfo.Arr("layers").Select(node => node?.GetValue<string>() ?? "").Where(path => path.Length > 0).ToArray());
+            existingView.SetLayerPaths(GisContentsLayerOrder(mapInfo));
             if (selectedLayer == null || !existingView.HasLayer(Session.Resolve(selectedLayer))) await existingView.Initialize(selectedLayer);
             else existingView.FocusLayer(Session.Resolve(selectedLayer));
             return;
         }
-        string[] paths = mapInfo.Arr("layers").Select(node => node?.GetValue<string>() ?? "").Where(path => path.Length > 0).ToArray();
+        string[] paths = GisContentsLayerOrder(mapInfo);
         var view = new GisView(Session, paths, GisBasemapSource.FromId(mapInfo.S("basemap", "openstreetmap")));
         gisViews[mapId] = view;
         var document = Document(documentId, mapInfo.S("name", "Mapa Base"), view);
@@ -2664,10 +2852,26 @@ public partial class MainWindow : Window
         await view.Initialize(selectedLayer);
     }
 
-    internal DockPanel ToolHeader(string title)
+    private string[] GisContentsLayerOrder(JsonObject mapInfo)
+    {
+        var members = mapInfo.Arr("layers").Select(node => node?.GetValue<string>() ?? "")
+            .Where(path => path.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string mapId = mapInfo.S("id");
+        var mapNode = ContentsDescendants(ContentsTree).FirstOrDefault(node => node.Tag is GisMapReference reference && reference.Id == mapId);
+        if (mapNode != null)
+        {
+            var treeOrder = ContentsDescendants(mapNode).Where(node => node.Tag is string path && members.Contains(path))
+                .Select(node => (string)node.Tag!).ToArray();
+            if (treeOrder.Length == members.Count) return treeOrder;
+        }
+        // If a contents search hides entries, use project order as a complete fallback.
+        return Session.Files.Where(members.Contains).ToArray();
+    }
+
+    internal DockPanel ToolHeader(string title, Action? onBack = null)
     {
         var header = new DockPanel { LastChildFill = true };
-        var back = Ui.Button("", ShowTools);
+        var back = Ui.Button("", onBack ?? ShowTools);
         back.Style = (Style)FindResource("ToolBackButton");
         back.ToolTip = "Voltar às ferramentas";
         System.Windows.Automation.AutomationProperties.SetName(back, "Voltar às ferramentas");

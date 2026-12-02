@@ -23,6 +23,7 @@ internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable
     private readonly ProjectSession session;
     private readonly DataGrid grid = new();
     private readonly Button remove;
+    private readonly Button export;
     private readonly Button previous;
     private readonly Button next;
     private readonly TextBlock pageCaption = Ui.Text("");
@@ -64,6 +65,9 @@ internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable
         actions.Children.Add(Ui.IconButton("Atualizar catálogo", CommandIconKind.Restore, Refresh));
         remove = Ui.IconButton("Remover regressões selecionadas", CommandIconKind.Remove, () => _ = owner.Execute(RemoveSelected));
         actions.Children.Add(remove);
+        export = Ui.IconButton("Exportar tabela XLSX", CommandIconKind.Export,
+            () => _ = owner.Execute(() => TableGridExport.Export(owner, grid, "Regressoes_salvas.xlsx", rows)));
+        actions.Children.Add(export);
 
         previous = PageButton("Página anterior", CommandIconKind.ArrowLeft, () => ShowPage(page - 1));
         next = PageButton("Próxima página", CommandIconKind.ArrowRight, () => ShowPage(page + 1));
@@ -135,6 +139,7 @@ internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable
         int first = rows.Length == 0 ? 0 : page * PageSize + 1;
         int last = Math.Min((page + 1) * PageSize, rows.Length);
         pageCaption.Text = $"{first:N0}–{last:N0} de {rows.Length:N0}";
+        export.IsEnabled = rows.Length > 0;
         previous.IsEnabled = page > 0;
         next.IsEnabled = (page + 1) * PageSize < rows.Length;
         UpdateActions();

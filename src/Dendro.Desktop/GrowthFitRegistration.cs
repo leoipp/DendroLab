@@ -18,7 +18,7 @@ internal static class GrowthFitRegistration
             throw new InvalidOperationException("Cadastre ajustes convergidos 1P, 2P ou 3P com até quatro coeficientes.");
 
         string guessedUnit = chart.S("x").Contains("mes", StringComparison.OrdinalIgnoreCase) ? "meses" : "anos";
-        var id = Ui.Input("REG" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant());
+        var id = Ui.Input(ChartView.DefaultEquationId(chart));
         string defaultName = fit.S("model", "Modelo")
             + (fit.S("group") is "" or "Global" ? "" : " · " + fit.S("group"));
         var name = Ui.Input(defaultName);
@@ -42,7 +42,7 @@ internal static class GrowthFitRegistration
             });
         }
         var inputEditor = predictorCount > 1
-            ? new StructuredEditor(additionalInputs, "entradas", growthInputs: true)
+            ? new StructuredEditor(additionalInputs, "entradas", growthInputs: true, iconArrayActions: true)
             : null;
         string x2Column = xVariables.ElementAtOrDefault(1)?.GetValue<string>() ?? "";
         bool isSiteIndex = predictorCount > 1 && x2Column.Equals("IS", StringComparison.OrdinalIgnoreCase);
@@ -75,7 +75,7 @@ internal static class GrowthFitRegistration
         Ui.Field(form, "Nome do modelo", name);
         Ui.Field(form, "Ano da versão", year);
         Ui.Field(form, "Unidade de X", ageUnit);
-        Ui.AddHelp(form, "O ajuste será salvo como um modelo personalizado em Crescimento e produção. t será ligada à idade calculada. Para 2P/3P, revise o mapeamento de X2/X3: ele precisa apontar para os mesmos dados e unidades usados no ajuste. A curva de comparação manterá essas entradas nos valores médios do ajuste.");
+        Ui.AddHelp(form, "O ajuste será salvo como um modelo personalizado em Crescimento e produção. t será ligada à idade calculada. Para 2P/3P, revise o mapeamento de X2/X3: ele precisa apontar para os mesmos dados e unidades usados no ajuste. A curva de comparação usará as entradas fixas salvas; para IS, escolha a referência abaixo.");
         if (inputEditor != null)
         {
             Ui.Section(form, "Entradas adicionais do modelo");
@@ -111,7 +111,8 @@ internal static class GrowthFitRegistration
         }
         var save = Ui.Button("Cadastrar em Crescimento e produção", () => { }, Ui.ActionEmphasis.Primary);
         var cancel = Ui.Button("Cancelar", () => { });
-        var window = Ui.Dialog("Cadastrar regressão como modelo de crescimento", Ui.WithToolbar(Ui.Scroll(form), cancel, save), 760, predictorCount > 1 ? 820 : 620);
+        Ui.StyleAction(cancel, Ui.ActionEmphasis.Tertiary, size: Ui.ActionSize.Medium);
+        var window = Ui.Dialog("Cadastrar regressão como modelo de crescimento", Ui.WithFooter(Ui.Scroll(form), cancel, save), 760, predictorCount > 1 ? 820 : 620);
         cancel.Click += (_, _) => window.Close();
         save.Click += async (_, _) =>
         {
@@ -168,8 +169,37 @@ internal static class GrowthFitRegistration
                     double referenceValue;
                     string method;
                     int referenceCount;
-                    var reference = new JsonObject { ["column"] = x2Column, ["x1_column"] = x1Column,
-                        ["objective"] = fit.S("objective_id", "ols"), ["group"] = fit.S("group", "Global") };
+                    var reference = new JsonObject
+                    {
+                        ["metadata_version"] = 1,
+                        ["column"] = x2Column,
+                        ["x1_column"] = x1Column,
+                        ["objective"] = fit.S("objective_id", "ols"),
+                        ["group"] = fit.S("group", "Global"),
+                        ["source_table"] = new JsonObject
+                        {
+                            ["path"] = chart.S("path"),
+                            ["sheet"] = chart.S("sheet"),
+                            ["header_row"] = (int)chart.N("header_row", 1),
+                        },
+                        ["source_columns"] = new JsonObject
+                        {
+                            ["x1"] = x1Column,
+                            ["x2"] = x2Column,
+                            ["y"] = chart.S("y"),
+                        },
+                        ["fit_signature"] = chart.S("fit_signature"),
+                        ["selection"] = new JsonObject
+                        {
+                            ["stratum_column"] = chart.S("stratum"),
+                            ["group_selected"] = chart.B("group_selected"),
+                            ["excluded_row_count"] = chart.Arr("excluded").Count,
+                            ["weight_exponent"] = fit.S("objective_id") == "wls" ? chart.N("weight_exponent", 1) : null,
+                            ["projection_i2"] = fit.S("objective_id") == "projection" ? chart.S("projection_i2") : "",
+                            ["projection_y1"] = fit.S("objective_id") == "projection" ? chart.S("projection_y1") : "",
+                            ["projection_y2"] = fit.S("objective_id") == "projection" ? chart.S("projection_y2") : "",
+                        },
+                    };
                     switch (referenceMode.SelectedIndex)
                     {
                         case 1:

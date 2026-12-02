@@ -406,10 +406,12 @@ internal static class AnalysisDocuments
                 StrokeThickness = 2,
                 StrokeDashArray = fit.B("line_dashed") ? new System.Windows.Media.DoubleCollection([3d, 2d]) : null,
             });
-            item.Children.Add(Ui.Text(fit.S("group") + " · " + fit.S("model"), 11));
+            string label = fit.S("group") + " · " + fit.S("model");
+            if (fit.S("objective_name").Length > 0) label += " · " + fit.S("objective_name");
+            item.Children.Add(Ui.Text(label, 11));
             var toggle = new CheckBox { Content = item, IsChecked = Visible().Contains(index), Margin = new Thickness(0, 0, 14, 3),
                 VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Mostrar ou ocultar esta curva no gráfico" };
-            System.Windows.Automation.AutomationProperties.SetName(toggle, "Mostrar curva " + fit.S("group") + " · " + fit.S("model"));
+            System.Windows.Automation.AutomationProperties.SetName(toggle, "Mostrar curva " + label);
             void RefreshVisibility()
             {
                 int[] visible = Visible().Where(i => i != index).ToArray();

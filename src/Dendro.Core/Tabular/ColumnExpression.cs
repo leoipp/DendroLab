@@ -137,12 +137,31 @@ public sealed class ColumnExpression
                 if (!Take(")")) throw Bad("Falta fechar função");
             }
             int arity = function switch { "SE" or "EXT.TEXTO" or "SUBSTITUIR" => 3,
-                "ESQUERDA" or "DIREITA" or "CONTEM" or "ANTES" or "DEPOIS" => 2,
+                "ESQUERDA" or "DIREITA" or "CONTEM" or "ANTES" or "DEPOIS" or "DIAS" or "MESES" or "ANOS" => 2,
                 "MAIUSCULA" or "MINUSCULA" or "APARAR" or "TAMANHO" => 1, "MEIO" => 3, _ => -1 };
             if (arity != args.Count || arity < 0) throw Bad($"Função ou quantidade de argumentos inválida: {function}");
             return row => {
                 object? A(int i) => args[i](row);
                 string S(int i) => TableCursor.Text(A(i));
+                DateTime? Date(int i)
+                {
+                    string value = S(i).Trim();
+                    if (value.Length == 0) return null;
+                    if (DateTime.TryParseExact(value, ["dd/MM/yyyy", "d/M/yyyy", "dd/M/yyyy", "d/MM/yyyy", "yyyy-MM-dd", "yyyyMMdd"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)) return parsed.Date;
+                    throw new InvalidDataException($"Data inválida: {value}. Use DD/MM/AAAA.");
+                }
+                static int CompleteMonths(DateTime start, DateTime end)
+                {
+                    if (end < start) return -CompleteMonths(end, start);
+                    int months = (end.Year - start.Year) * 12 + end.Month - start.Month;
+                    return start.AddMonths(months) > end ? months - 1 : months;
+                }
+                static int CompleteYears(DateTime start, DateTime end)
+                {
+                    if (end < start) return -CompleteYears(end, start);
+                    int years = end.Year - start.Year;
+                    return start.AddYears(years) > end ? years - 1 : years;
+                }
                 int N(int i) { double n = Number(A(i)); if (!double.IsFinite(n) || n < 0 || n > int.MaxValue || n != Math.Truncate(n)) throw new InvalidDataException("Posições e comprimentos devem ser inteiros não negativos."); return (int)n; }
                 string Slice(string s, int start, int length) => start >= s.Length ? "" : s.Substring(start, Math.Min(length, s.Length - start));
                 string Split(bool after) { string s = S(0), separator = S(1); if (separator.Length == 0) throw new InvalidDataException("Informe um separador não vazio."); int at = s.IndexOf(separator, StringComparison.Ordinal); return at < 0 ? "" : after ? s[(at + separator.Length)..] : s[..at]; }
@@ -152,6 +171,9 @@ public sealed class ColumnExpression
                     "DIREITA" => S(0)[Math.Max(0, S(0).Length - N(1))..],
                     "MEIO" or "EXT.TEXTO" => N(1) < 1 ? throw new InvalidDataException("A posição inicial começa em 1.") : Slice(S(0), N(1) - 1, N(2)),
                     "CONTEM" => S(0).Contains(S(1), StringComparison.Ordinal),
+                    "DIAS" => Date(0) is DateTime dayStart && Date(1) is DateTime dayEnd ? (double)(dayEnd - dayStart).Days : null,
+                    "MESES" => Date(0) is DateTime monthStart && Date(1) is DateTime monthEnd ? (double)CompleteMonths(monthStart, monthEnd) : null,
+                    "ANOS" => Date(0) is DateTime yearStart && Date(1) is DateTime yearEnd ? (double)CompleteYears(yearStart, yearEnd) : null,
                     "ANTES" => Split(false), "DEPOIS" => Split(true),
                     "SUBSTITUIR" => S(1).Length == 0 ? throw new InvalidDataException("Texto de busca vazio.") : S(0).Replace(S(1), S(2), StringComparison.Ordinal),
                     "MAIUSCULA" => S(0).ToUpperInvariant(), "MINUSCULA" => S(0).ToLowerInvariant(),

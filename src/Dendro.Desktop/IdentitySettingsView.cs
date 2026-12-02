@@ -15,6 +15,8 @@ internal sealed class IdentitySettingsView : ScrollViewer
         public string Column { get; set; } = "";
         public bool Tree { get; set; }
         public bool Plot { get; set; }
+        public bool Stand { get; set; }
+        public bool Lot { get; set; }
         public bool Origin { get; set; }
         public string Token { get; init; } = "";
         public string Initial { get; init; } = "";
@@ -26,21 +28,24 @@ internal sealed class IdentitySettingsView : ScrollViewer
     {
         InventoryIdentity.Ensure(project);
         var settings = project.Obj("identificacao"); var map = project.At("arquivo_entrada.colunas");
-        foreach (string field in settings.Arr("arvore").Concat(settings.Arr("parcela")).Concat(settings.Arr("colunas_origem")).Select(f => f.Display()).Distinct())
+        foreach (string field in settings.Arr("arvore").Concat(settings.Arr("parcela")).Concat(settings.Arr("talhao")).Concat(settings.Arr("lote")).Concat(settings.Arr("colunas_origem")).Select(f => f.Display()).Distinct())
         {
             string column = map?[field] is JsonValue ? map.S(field) : field;
             fields.Add(new() { Column = column, Initial = column, Token = field,
-                Tree = settings.Arr("arvore").Any(v => v.Display() == field), Plot = settings.Arr("parcela").Any(v => v.Display() == field), Origin = settings.Arr("colunas_origem").Any(v => v.Display() == field) });
+                Tree = settings.Arr("arvore").Any(v => v.Display() == field), Plot = settings.Arr("parcela").Any(v => v.Display() == field),
+                Stand = settings.Arr("talhao").Any(v => v.Display() == field), Lot = settings.Arr("lote").Any(v => v.Display() == field),
+                Origin = settings.Arr("colunas_origem").Any(v => v.Display() == field) });
         }
         grid.ItemsSource = fields;
         grid.Columns.Add(new DataGridTextColumn { Header = "Coluna da tabela", Binding = new Binding("Column"), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
-        foreach (var (title, property) in new[] { ("Chave de árvore", "Tree"), ("Chave de parcela", "Plot"), ("Identifica a base", "Origin") })
+        foreach (var (title, property) in new[] { ("Chave de árvore", "Tree"), ("Chave de parcela", "Plot"),
+            ("Chave de talhão", "Stand"), ("Chave de lote", "Lot"), ("Identifica a base", "Origin") })
             grid.Columns.Add(new DataGridCheckBoxColumn { Header = title, Binding = new Binding(property), Width = 150 });
         System.Windows.Automation.AutomationProperties.SetAutomationId(grid, "Identity.Fields");
         System.Windows.Automation.AutomationProperties.SetAutomationId(type, "Identity.InventoryTypeColumn");
         type.Text = settings.S("coluna_tipo_inventario");
-        var form = Ui.Form(); form.Children.Add(Ui.Text("Identificação das árvores, parcelas e bases", 20));
-        Ui.AddHelp(form, "Marque as colunas que compõem cada chave. As colunas de base e o tipo IFC/IFPC acompanham todas as chaves, evitando juntar inventários diferentes do mesmo talhão. Fonte é a origem padrão criada por Juntar tabelas; pode ser substituída por outras colunas da sua base.");
+        var form = Ui.Form(); form.Children.Add(Ui.Text("Identificação de árvores, parcelas, talhões, lotes e bases", 20));
+        Ui.AddHelp(form, "Marque as colunas que compõem cada chave. As colunas de base e o tipo IFC/IFPC acompanham as identidades do processamento. Fonte é a origem padrão criada por Juntar tabelas; pode ser substituída por outras colunas da sua base. O pareamento temporal usa as chaves configuradas de árvore, parcela, talhão e lote, sem acrescentar a origem automaticamente.");
         form.Children.Add(grid);
         Ui.Field(form, "Coluna que indica IFC ou IFPC (vazio = automático)", type);
         Ui.AddHelp(form, "A coluna escolhida deve conter IFC ou IFPC em cada linha. No automático, são procuradas colunas de tipo conhecidas e, depois, IFC/IFPC no nome da Fonte. Quando isso não identifica o tipo, usa-se a escolha do Processador. No modo Misto, a origem precisa permitir distinguir o tipo de cada linha.");
@@ -61,6 +66,8 @@ internal sealed class IdentitySettingsView : ScrollViewer
         grid.CommitEdit(DataGridEditingUnit.Cell, true); grid.CommitEdit(DataGridEditingUnit.Row, true);
         JsonArray Selected(Func<FieldRow, bool> predicate) => new(fields.Where(predicate).Select(f =>
             (JsonNode?)JsonValue.Create(f.Token.Length > 0 && f.Column == f.Initial ? f.Token : f.Column.Trim())).ToArray());
-        return new() { ["arvore"] = Selected(f => f.Tree), ["parcela"] = Selected(f => f.Plot), ["colunas_origem"] = Selected(f => f.Origin), ["coluna_tipo_inventario"] = type.Text.Trim() };
+        return new() { ["arvore"] = Selected(f => f.Tree), ["parcela"] = Selected(f => f.Plot),
+            ["talhao"] = Selected(f => f.Stand), ["lote"] = Selected(f => f.Lot),
+            ["colunas_origem"] = Selected(f => f.Origin), ["coluna_tipo_inventario"] = type.Text.Trim() };
     }
 }

@@ -20,7 +20,10 @@ public readonly record struct ChartPoint(
     int Side = 0,
     [property: JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)] double X2 = double.NaN,
     [property: JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)] double X3 = double.NaN,
-    int InputCount = 1
+    int InputCount = 1,
+    [property: JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)] double ProjectionI2 = double.NaN,
+    [property: JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)] double ProjectionY1 = double.NaN,
+    [property: JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)] double ProjectionY2 = double.NaN
 )
 {
     public double Input(int index) => index switch
@@ -41,6 +44,15 @@ public sealed record ChartResult(
 
 public sealed class RegressionEngine
 {
+    public static readonly (string Id, string Name)[] Objectives =
+    [
+        ("ols", "MQO"),
+        ("wls", "Mínimos quadrados ponderados"),
+        ("relative", "Mínimos quadrados relativos"),
+        ("log", "Mínimos quadrados logarítmicos"),
+        ("projection", "Ajuste direto da projeção"),
+    ];
+    private const double DomainTolerance = 1e-12;
     private static readonly ConcurrentDictionary<string, bool> NestedFormulaCache = new(StringComparer.Ordinal);
     private readonly IReadOnlyList<RegressionFamily> families;
     private readonly IReadOnlyList<RegressionFamily> warmFamilies;
@@ -88,6 +100,17 @@ public sealed class RegressionEngine
         int yc = RequireColumn(chart.S("y")),
             gc = chart.S("stratum").Length > 0 ? RequireColumn(chart.S("stratum")) : -1,
             invalid = 0;
+        string[] objectiveIds = ReadObjectives(chart);
+        double weightExponent = chart.N("weight_exponent", 1);
+        if (!double.IsFinite(weightExponent) || weightExponent is < 0 or > 2)
+            throw new InvalidDataException("O expoente de ponderação deve estar entre 0 e 2.");
+        int projectionI2Column = -1, projectionY1Column = -1, projectionY2Column = -1;
+        if (objectiveIds.Contains("projection", StringComparer.Ordinal))
+        {
+            projectionI2Column = RequireColumn(chart.S("projection_i2"));
+            projectionY1Column = RequireColumn(chart.S("projection_y1"));
+            projectionY2Column = RequireColumn(chart.S("projection_y2"));
+        }
         var excluded = (chart["excluded"] as JsonArray ?? [])
             .Select(n => (int)JsonExtensions.Number(n))
             .ToHashSet();
@@ -121,7 +144,10 @@ public sealed class RegressionEngine
                 row++;
                 continue;
             }
-            points.Add(new(x, y, row, group, excluded.Contains(row), X2: x2, X3: x3, InputCount: xcs.Length));
+            points.Add(new(x, y, row, group, excluded.Contains(row), X2: x2, X3: x3, InputCount: xcs.Length,
+                ProjectionI2: projectionI2Column >= 0 ? Number(values, projectionI2Column) : double.NaN,
+                ProjectionY1: projectionY1Column >= 0 ? Number(values, projectionY1Column) : double.NaN,
+                ProjectionY2: projectionY2Column >= 0 ? Number(values, projectionY2Column) : double.NaN));
             row++;
         }
         if (points.Count == 0)
@@ -252,31 +278,46 @@ public sealed class RegressionEngine
                     }
                     if (model == -2)
                     {
-                        var completed = new List<(RegressionFamily Family, JsonObject Fit)>();
-                        foreach (var definition in comparisonFamilies
-                            .OrderBy(f => f.Predictors)
-                            .ThenBy(f => f.Parameters)
-                            .ThenBy(f => f.Id, StringComparer.Ordinal))
+                        foreach (string objectiveId in objectiveIds)
                         {
-                            var warmStarts = new List<double[]>();
-                            foreach (var previous in completed)
-                                if (TryNestedStart(previous.Family, previous.Fit, definition, out var start))
-                                {
-                                    warmStarts.Add(start);
-                                    foreach (double multiplier in new[] { .5, 2d })
+                            var completed = new List<(RegressionFamily Family, JsonObject Fit)>();
+                            foreach (var definition in comparisonFamilies
+                                .OrderBy(f => f.Predictors)
+                                .ThenBy(f => f.Parameters)
+                                .ThenBy(f => f.Id, StringComparer.Ordinal))
+                            {
+                                var warmStarts = new List<double[]>();
+                                foreach (var previous in completed)
+                                    if (TryNestedStart(previous.Family, previous.Fit, definition, out var start))
                                     {
-                                        var ratePerturbation = (double[])start.Clone();
-                                        ratePerturbation[1] *= multiplier;
-                                        warmStarts.Add(ratePerturbation);
+                                        warmStarts.Add(start);
+                                        foreach (double multiplier in new[] { .5, 2d })
+                                        {
+                                            var ratePerturbation = (double[])start.Clone();
+                                            ratePerturbation[1] *= multiplier;
+                                            warmStarts.Add(ratePerturbation);
+                                        }
+                                        AddWarmStartPerturbations(start, previous.Family.Parameters, definition, data, warmStarts);
                                     }
-                                    AddWarmStartPerturbations(start, previous.Family.Parameters, definition, data, warmStarts);
+                                foreach (var parent in warmFamilies
+                                    .Where(f => f.Predictors < definition.Predictors)
+                                    .Where(f => completed.All(previous => previous.Family.Id != f.Id))
+                                    .Where(f => FormulasNestAtZero(f, definition)))
+                                {
+                                    var parentFit = Fit(data, parent, side, objectiveId, weightExponent);
+                                    if (TryNestedStart(parent, parentFit, definition, out var start))
+                                    {
+                                        warmStarts.Add(start);
+                                        AddWarmStartPerturbations(start, parent.Parameters, definition, data, warmStarts);
+                                    }
                                 }
-                            var fit = Fit(data, definition, side, warmStarts);
-                            completed.Add((definition, fit));
-                            fits.Add(fit);
+                                var fit = Fit(data, definition, side, objectiveId, weightExponent, warmStarts);
+                                completed.Add((definition, fit));
+                                fits.Add(fit);
+                            }
+                            if (custom)
+                                fits.Add(Fit(data, new("Personalizado", chart.S("formula"), k), side, objectiveId, weightExponent));
                         }
-                        if (custom)
-                            fits.Add(Fit(data, new("Personalizado", chart.S("formula"), k), side));
                     }
                     else
                     {
@@ -285,19 +326,22 @@ public sealed class RegressionEngine
                             ? new RegressionFamily("Personalizado", chart.S("formula"), k,
                                 Predictors: (int)chart.N("predictor_count", 1))
                             : families[index];
-                        var warmStarts = new List<double[]>();
-                        foreach (var parent in warmFamilies
-                            .Where(f => f.Predictors < definition.Predictors)
-                            .Where(f => FormulasNestAtZero(f, definition)))
+                        foreach (string objectiveId in objectiveIds)
                         {
-                            var parentFit = Fit(data, parent, side);
-                            if (TryNestedStart(parent, parentFit, definition, out var start))
+                            var warmStarts = new List<double[]>();
+                            foreach (var parent in warmFamilies
+                                .Where(f => f.Predictors < definition.Predictors)
+                                .Where(f => FormulasNestAtZero(f, definition)))
                             {
-                                warmStarts.Add(start);
-                                AddWarmStartPerturbations(start, parent.Parameters, definition, data, warmStarts);
+                                var parentFit = Fit(data, parent, side, objectiveId, weightExponent);
+                                if (TryNestedStart(parent, parentFit, definition, out var start))
+                                {
+                                    warmStarts.Add(start);
+                                    AddWarmStartPerturbations(start, parent.Parameters, definition, data, warmStarts);
+                                }
                             }
+                            fits.Add(Fit(data, definition, side, objectiveId, weightExponent, warmStarts));
                         }
-                        fits.Add(Fit(data, definition, side, warmStarts));
                     }
                 }
             }
@@ -562,29 +606,43 @@ public sealed class RegressionEngine
         return starts.ToArray();
     }
 
-    private static JsonObject Fit(ChartPoint[] points, RegressionFamily definition, int side, IReadOnlyList<double[]>? warmStarts = null)
+    private static JsonObject Fit(ChartPoint[] sourcePoints, RegressionFamily definition, int side,
+        string objectiveId = "ols", double weightExponent = 1, IReadOnlyList<double[]>? warmStarts = null)
     {
         var timer = System.Diagnostics.Stopwatch.StartNew();
         string text = definition.Formula;
         int k = definition.Parameters;
+        if (!Objectives.Any(item => item.Id == objectiveId))
+            throw new InvalidDataException($"Função objetivo desconhecida: {objectiveId}.");
+        double scale = objectiveId == "projection"
+            ? sourcePoints.SelectMany(p => new[] { Math.Abs(p.ProjectionY1), Math.Abs(p.ProjectionY2) }).Where(double.IsFinite).DefaultIfEmpty(1).Max()
+            : sourcePoints.Select(p => Math.Abs(p.Y)).Where(double.IsFinite).DefaultIfEmpty(1).Max();
+        double tolerance = Math.Max(1, scale) * DomainTolerance;
+        var points = sourcePoints.Where(point => ObjectiveDomainValid(point, objectiveId, weightExponent, tolerance)).ToArray();
         int model = Array.FindIndex(
             Models,
             m => m.Formula == text.Replace("x1", "x", StringComparison.Ordinal) && m.Parameters == k
         );
         int n = points.Length;
+        string objectiveName = Objectives.First(item => item.Id == objectiveId).Name;
         var result = new JsonObject
         {
-            ["group"] = points[0].Group,
+            ["group"] = sourcePoints[0].Group,
             ["model"] = definition.Name,
             ["model_id"] = definition.Id,
+            ["objective_id"] = objectiveId,
+            ["objective_name"] = objectiveName,
+            ["weight_exponent"] = objectiveId == "wls" ? weightExponent : null,
             ["formula"] = text,
             ["parameters"] = k,
             ["n"] = n,
+            ["source_n"] = sourcePoints.Length,
+            ["invalid_objective_rows"] = sourcePoints.Length - n,
             ["frontier"] = side,
             ["converged"] = false,
             ["status"] = "Sem convergência",
             ["diagnostic_status"] = "NÃO CONVERGENTE",
-            ["algorithm"] = model is >= 0 and <= 2 ? "QR polinomial" : "Levenberg–Marquardt escalado",
+            ["algorithm"] = model is >= 0 and <= 2 && objectiveId == "ols" ? "QR polinomial" : "Levenberg–Marquardt escalado",
             ["termination_reason"] = "sem solução válida",
             ["optimizer_converged"] = false,
             ["starts_attempted"] = 0,
@@ -597,10 +655,19 @@ public sealed class RegressionEngine
             ["elapsed_ms"] = 0,
             ["diagnostics"] = new JsonArray(),
         };
-        foreach (string key in new[] { "r2", "rmse", "aic", "bic", "adj" })
+        foreach (string key in new[] { "r2", "rmse", "mae", "bias", "aic", "bic", "adj" })
             result[key] = null;
         for (int i = 0; i < 4; i++)
             result["b" + i] = 0;
+        if (n == 0)
+        {
+            result["status"] = "Nenhuma observação no domínio da função objetivo";
+            result["diagnostic_status"] = "SEM DADOS VÁLIDOS";
+            result["termination_reason"] = "domínio da função objetivo";
+            timer.Stop();
+            result["elapsed_ms"] = timer.ElapsedMilliseconds;
+            return result;
+        }
         if (n <= k)
         {
             result["status"] = "Observações insuficientes";
@@ -612,15 +679,15 @@ public sealed class RegressionEngine
         }
         double xmin = points.Min(p => p.X),
             xmax = points.Max(p => p.X),
-            ymin = points.Min(p => p.Y),
-            ymax = points.Max(p => p.Y),
+            ymin = points.Min(MetricObserved),
+            ymax = points.Max(MetricObserved),
             mean = 0,
             sst = 0;
         for (int i = 0; i < n; i++)
         {
-            double d = points[i].Y - mean;
+            double d = MetricObserved(points[i]) - mean;
             mean += d / (i + 1);
-            sst += d * (points[i].Y - mean);
+            sst += d * (MetricObserved(points[i]) - mean);
         }
         result["xmin"] = xmin;
         result["xmax"] = xmax;
@@ -654,17 +721,42 @@ public sealed class RegressionEngine
                 _ => b[s[1] - '0'],
             });
         }
+        double ProjectionPredict(double[] b, ChartPoint point)
+        {
+            double initial = Predict(b, point);
+            var futurePoint = point with { X = point.ProjectionI2 };
+            double future = Predict(b, futurePoint);
+            if (!double.IsFinite(initial) || initial <= tolerance || !double.IsFinite(future) || future < 0)
+                return double.NaN;
+            double predicted = point.ProjectionY1 * future / initial;
+            return double.IsFinite(predicted) ? predicted : double.NaN;
+        }
+        double MetricObserved(ChartPoint point) => objectiveId == "projection" ? point.ProjectionY2 : point.Y;
+        double MetricPredict(double[] b, ChartPoint point) => objectiveId == "projection" ? ProjectionPredict(b, point) : Predict(b, point);
+        double ObjectiveResidual(double[] b, ChartPoint point)
+        {
+            double observed = MetricObserved(point), predicted = MetricPredict(b, point);
+            if (!double.IsFinite(predicted)) return double.NaN;
+            double residual = observed - predicted;
+            return objectiveId switch
+            {
+                "ols" or "projection" => residual,
+                "wls" => residual / Math.Sqrt(Math.Pow(point.Y, weightExponent)),
+                "relative" => residual / point.Y,
+                "log" when predicted > tolerance => Math.Log(point.Y) - Math.Log(predicted),
+                _ => double.NaN,
+            };
+        }
         double Score(double[] b)
         {
             objectiveEvaluations++;
             double sum = 0;
             foreach (var p in points)
             {
-                double y = Predict(b, p),
-                    r = p.Y - y;
-                if (!double.IsFinite(y) || !double.IsFinite(r) || Math.Abs(r) > 1e150)
+                double residual = ObjectiveResidual(b, p);
+                if (!double.IsFinite(residual) || Math.Abs(residual) > 1e150)
                     return double.PositiveInfinity;
-                sum += r * r;
+                sum += residual * residual;
             }
             return double.IsFinite(sum) ? sum : double.PositiveInfinity;
         }
@@ -673,7 +765,7 @@ public sealed class RegressionEngine
         bool success = false,
             optimizerConverged = false,
             preservedNestedStart = false;
-        if (model is >= 0 and <= 2)
+        if (model is >= 0 and <= 2 && objectiveId == "ols")
         {
             double center = xmin + (xmax - xmin) / 2,
                 span = (xmax - xmin) / 2;
@@ -785,19 +877,23 @@ public sealed class RegressionEngine
                     bool valid = true;
                     foreach (var p in points)
                     {
-                        double baseline = Predict(b, p),
-                            res = p.Y - baseline;
+                        double res = ObjectiveResidual(b, p);
+                        if (!double.IsFinite(res))
+                        {
+                            valid = false;
+                            break;
+                        }
                         var jac = new double[k];
                         for (int j = 0; j < k; j++)
                         {
                             double original = b[j],
                                 delta = 1e-5 * Math.Max(1, Math.Abs(original));
                             b[j] = original + delta;
-                            double up = Predict(b, p);
+                            double up = ObjectiveResidual(b, p);
                             b[j] = original - delta;
-                            double down = Predict(b, p);
+                            double down = ObjectiveResidual(b, p);
                             b[j] = original;
-                            jac[j] = (up - down) / (2 * delta);
+                            jac[j] = -(up - down) / (2 * delta);
                             if (!double.IsFinite(jac[j]))
                             {
                                 valid = false;
@@ -921,14 +1017,33 @@ public sealed class RegressionEngine
             result["status"] = optimizerConverged ? "OK" : "Candidato aninhado preservado";
             for (int i = 0; i < 4; i++)
                 result["b" + i] = bestB[i];
-            result["rmse"] = Math.Sqrt(best / n);
-            result["r2"] = JsonExtensions.Finite(sst > 0 ? 1 - best / sst : double.NaN);
+            double originalSse = 0, absoluteError = 0, bias = 0;
+            foreach (var point in points)
+            {
+                double residual = MetricObserved(point) - MetricPredict(bestB, point);
+                if (!double.IsFinite(residual)) continue;
+                originalSse += residual * residual;
+                absoluteError += Math.Abs(residual);
+                bias += residual;
+            }
+            result["rmse"] = Math.Sqrt(originalSse / n);
+            result["mae"] = absoluteError / n;
+            result["bias"] = bias / n;
+            result["r2"] = JsonExtensions.Finite(sst > 0 ? 1 - originalSse / sst : double.NaN);
             result["adj"] = JsonExtensions.Finite(
-                sst > 0 ? 1 - best / sst * (n - 1) / (n - k) : double.NaN
+                sst > 0 ? 1 - originalSse / sst * (n - 1) / (n - k) : double.NaN
             );
-            double ll = n * Math.Log(Math.Max(best / n, 2.2250738585072014e-308));
-            result["aic"] = ll + 2 * k;
-            result["bic"] = ll + k * Math.Log(n);
+            if (objectiveId == "ols")
+            {
+                double ll = n * Math.Log(Math.Max(originalSse / n, 2.2250738585072014e-308));
+                result["aic"] = ll + 2 * k;
+                result["bic"] = ll + k * Math.Log(n);
+            }
+            else
+            {
+                result["aic"] = null;
+                result["bic"] = null;
+            }
             double predictedMean = 0,
                 predictedSst = 0,
                 predictedMin = double.PositiveInfinity,
@@ -936,7 +1051,7 @@ public sealed class RegressionEngine
             int predictedCount = 0;
             foreach (var point in points)
             {
-                double predicted = Predict(bestB, point);
+                double predicted = MetricPredict(bestB, point);
                 predictedMin = Math.Min(predictedMin, predicted);
                 predictedMax = Math.Max(predictedMax, predicted);
                 double delta = predicted - predictedMean;
@@ -961,6 +1076,36 @@ public sealed class RegressionEngine
         timer.Stop();
         result["elapsed_ms"] = timer.ElapsedMilliseconds;
         return result;
+    }
+
+    private static string[] ReadObjectives(JsonObject chart)
+    {
+        if (chart["fit_objectives"] is not JsonArray configured) return ["ols"];
+        var selected = configured.Select(value => value?.GetValue<string>() ?? "")
+            .Where(value => value.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+        if (selected.Length == 0)
+            throw new InvalidDataException("Selecione pelo menos uma função objetivo.");
+        var known = Objectives.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+        if (selected.Any(value => !known.Contains(value)))
+            throw new InvalidDataException("Uma das funções objetivo selecionadas não é válida.");
+        return selected;
+    }
+
+    private static bool ObjectiveDomainValid(ChartPoint point, string objectiveId, double weightExponent, double tolerance)
+    {
+        if (!double.IsFinite(point.Y) || !double.IsFinite(point.X)
+            || (point.InputCount > 1 && !double.IsFinite(point.X2))
+            || (point.InputCount > 2 && !double.IsFinite(point.X3))) return false;
+        return objectiveId switch
+        {
+            "ols" => true,
+            "wls" => weightExponent == 0 || point.Y > tolerance,
+            "relative" => Math.Abs(point.Y) > tolerance,
+            "log" => point.Y > tolerance,
+            "projection" => point.X > tolerance && point.ProjectionI2 > tolerance
+                && point.ProjectionY1 > tolerance && point.ProjectionY2 > tolerance,
+            _ => false,
+        };
     }
 
     public static JsonObject ToJson(ChartResult result)

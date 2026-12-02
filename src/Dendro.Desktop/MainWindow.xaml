@@ -151,6 +151,7 @@
               <StackPanel>
                 <WrapPanel>
                   <Button x:Name="GISButton" Content="Mapas Base" Click="GISClick" MouseEnter="GISButtonMouseEnter" MouseLeave="GISButtonMouseLeave" Style="{StaticResource RibbonCommand}" Tag="Map" ToolTip="Escolha uma fonte para criar um mapa base." />
+                  <Button x:Name="IdentifyRasterButton" Content="Identificar pixel" Click="IdentifyRasterClick" Style="{StaticResource RibbonCommand}" Tag="Search" ToolTip="Ative o identificador e clique no mapa para consultar todos os rasters visíveis no ponto." />
                   <Button Content="Imagens NOAA" Click="NoaaNdviClick" Style="{StaticResource RibbonCommand}" Tag="Satellite" ToolTip="Baixar imagens NOAA em RGB natural ou NDVI e adicioná-las ao mapa do projeto." />
                   <Button Content="Imagens Sentinel‑2" Click="Sentinel2NdviClick" Style="{StaticResource RibbonCommand}" Tag="Multispectral" ToolTip="Buscar cenas Copernicus Sentinel‑2 e gerar imagens RGB ou índices espectrais para o projeto." />
                 </WrapPanel>

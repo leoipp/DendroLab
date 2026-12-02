@@ -14,7 +14,7 @@ internal sealed partial class ChartView
         if (!fitting)
             throw new InvalidOperationException("O ajuste em lote está disponível em Ajuste de regressão.");
 
-        _ = Collect();
+        var objectiveSettings = Collect();
         var charts = session.Meta.Arr("charts").OfType<JsonObject>()
             .Select(chart => chart.DeepClone().AsObject()).ToArray();
         if (charts.Length == 0)
@@ -174,6 +174,9 @@ internal sealed partial class ChartView
                 chart["predictor_count"] = predictorCount;
                 chart["fit_predictors"] = new JsonArray(predictorCounts.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray());
                 chart["fit_model_ids"] = new JsonArray(modelIds.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray());
+                foreach (string key in new[] { "fit_objectives", "weight_exponent", "projection_i2", "projection_y1", "projection_y2" })
+                    if (objectiveSettings[key] is JsonNode setting) chart[key] = setting.DeepClone();
+                    else chart.Remove(key);
                 chart["fitting"] = true;
                 chart["show_current_curve"] = showCurrentBatch.IsChecked == true;
                 chart["current_curve_source"] = Math.Max(0, currentSourceBatch.SelectedIndex);
@@ -197,6 +200,7 @@ internal sealed partial class ChartView
                 fitted["fitting"] = true;
                 fitted["x_variables"] = xVariables.DeepClone();
                 fitted["predictor_count"] = predictorCount;
+                fitted["fit_mode"] = "batch";
                 fitted["show_current_curve"] = showCurrentBatch.IsChecked == true;
                 fitted["current_curve_source"] = Math.Max(0, currentSourceBatch.SelectedIndex);
                 var displayModel = (metadata["models"] as JsonArray ?? []).OfType<JsonObject>()

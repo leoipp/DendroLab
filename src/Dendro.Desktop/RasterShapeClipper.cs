@@ -88,7 +88,7 @@ internal static class RasterShapeClipper
         return safe.Trim().TrimEnd('.').Replace(' ', '_');
     }
 
-    private static bool Contains(Point[][] rings, Point point)
+    internal static bool Contains(Point[][] rings, Point point)
     {
         bool inside = false;
         foreach (Point[] ring in rings)

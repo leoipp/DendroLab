@@ -13,28 +13,59 @@
   <DataTemplate x:Key="FitLineSwatch">
     <Border Background="{Binding curve_color}" Height="3" Width="25" HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="1" />
   </DataTemplate>
+  <DataTemplate x:Key="RasterLegendTemplate">
+    <StackPanel MinWidth="190" MaxWidth="250" Margin="0,2,4,3" HorizontalAlignment="Stretch">
+      <Border Height="9" CornerRadius="3" Background="{Binding Ramp}" BorderBrush="#91A5B6" BorderThickness="0.7" />
+      <Grid Margin="0,2,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <TextBlock Text="{Binding Minimum}" Grid.Column="0" FontSize="9.5" Foreground="#526A7D"
+                   HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding Maximum}" Grid.Column="1" FontSize="9.5" Foreground="#526A7D"
+                   HorizontalAlignment="Right" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+      </Grid>
+    </StackPanel>
+  </DataTemplate>
   <DataTemplate x:Key="ContentsItemHeader">
     <Border x:Name="SelectionBackground" Background="Transparent" CornerRadius="4" Padding="2,1">
-    <DockPanel LastChildFill="True" Margin="0,1">
-      <CheckBox x:Name="LayerVisibilityToggle" DockPanel.Dock="Left" Margin="0,0,6,0" VerticalAlignment="Center"
+    <Grid Margin="0,1">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <CheckBox x:Name="LayerVisibilityToggle" Grid.Column="0" Grid.Row="0" Margin="0,0,6,0" VerticalAlignment="Center"
                 Visibility="Collapsed" ToolTip="Exibir camada no mapa"
                 IsChecked="{Binding Path=(local:ShellVisuals.LayerVisible), RelativeSource={RelativeSource AncestorType=TreeViewItem}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
       <local:CommandIcon
         x:Name="ContentIcon"
+        Grid.Column="1"
+        Grid.Row="0"
         Kind="{Binding Path=(local:ShellVisuals.Icon), RelativeSource={RelativeSource AncestorType=TreeViewItem}}"
         Width="16"
         Height="16"
         Margin="0,0,7,0"
-        DockPanel.Dock="Left"
+        VerticalAlignment="Center"
       />
-      <Border x:Name="MissingBadge" DockPanel.Dock="Right" Width="14" Height="14" CornerRadius="7"
+      <TextBlock x:Name="ContentLabel" Grid.Column="2" Grid.Row="0" Text="{Binding}" Foreground="#304A60"
+                 VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      <ContentControl x:Name="RasterLegend" Grid.Column="2" Grid.Row="1"
+                      Content="{Binding Path=(local:ShellVisuals.RasterLegend), RelativeSource={RelativeSource AncestorType=TreeViewItem}}"
+                      ContentTemplate="{StaticResource RasterLegendTemplate}" Visibility="Collapsed" />
+      <Border x:Name="MissingBadge" Grid.Column="3" Grid.Row="0" Width="14" Height="14" CornerRadius="7"
               Background="#C93642" Margin="5,0,1,0" VerticalAlignment="Center" Visibility="Collapsed"
               ToolTip="Arquivo de origem ausente. Use o menu do botão direito para referenciá-lo novamente.">
         <TextBlock Text="!" Foreground="White" FontSize="10" FontWeight="Bold"
                    HorizontalAlignment="Center" VerticalAlignment="Center" />
       </Border>
-      <TextBlock x:Name="ContentLabel" Text="{Binding}" Foreground="#304A60" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-    </DockPanel>
+    </Grid>
     </Border>
     <DataTemplate.Triggers>
       <DataTrigger Binding="{Binding Path=(local:ShellVisuals.LayerToggle), RelativeSource={RelativeSource AncestorType=TreeViewItem}}" Value="True">
@@ -53,6 +84,9 @@
       <DataTrigger Binding="{Binding Path=(local:ShellVisuals.Missing), RelativeSource={RelativeSource AncestorType=TreeViewItem}}" Value="True">
         <Setter TargetName="MissingBadge" Property="Visibility" Value="Visible" />
       </DataTrigger>
+      <DataTrigger Binding="{Binding HasContent, ElementName=RasterLegend}" Value="True">
+        <Setter TargetName="RasterLegend" Property="Visibility" Value="Visible" />
+      </DataTrigger>
     </DataTemplate.Triggers>
   </DataTemplate>
   <Style TargetType="TreeViewItem">
@@ -63,6 +97,7 @@
       <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="White" />
     </Style.Resources>
     <Setter Property="Padding" Value="4,2" />
+    <Setter Property="Margin" Value="0,2,0,2" />
     <Setter Property="Foreground" Value="#304A60" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
   </Style>

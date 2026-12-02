@@ -10,6 +10,7 @@ internal static class SettingsView
     {
         var copy = session.Data!.DeepClone().AsObject();
         var tabs = new TabControl();
+        tabs.Items.Add(new TabItem { Header = "Atalhos", Content = BuildShortcuts() });
         var editors = new Dictionary<string, StructuredEditor>();
         foreach (
             var entry in copy.Where(k =>
@@ -111,6 +112,8 @@ internal static class SettingsView
         copernicusActions.Children.Add(removeCopernicus);
         satelliteSettings.Children.Add(copernicusActions);
         tabs.Items.Add(new TabItem { Header = "Imagens de satélite", Content = Ui.Scroll(satelliteSettings) });
+        var lidarTools = new LidarToolPreferences.Editor();
+        tabs.Items.Add(new TabItem { Header = "Ferramentas LiDAR", Content = Ui.Scroll(lidarTools) });
         var apply = Ui.Button("Aplicar configurações", () => { });
         var cursorSnap = new CursorSnapPreferences.Editor();
         tabs.Items.Add(new TabItem { Header = "Cursor dos gráficos", Content = Ui.Scroll(cursorSnap) });
@@ -151,6 +154,7 @@ internal static class SettingsView
                     new() { ["op"] = "validate", ["project"] = copy.DeepClone() }
                 );
                 CursorSnapPreferences.Save(cursorSettings);
+                LidarToolPreferences.Save(lidarTools.Read());
                 session.Replace(valid["project"]!.AsObject());
                 owner.Log("Configurações atualizadas. Salve o projeto para reutilizá-las.");
                 window.Close();
@@ -166,5 +170,39 @@ internal static class SettingsView
         };
         window.ShowDialog();
         return Task.CompletedTask;
+    }
+
+    private static UIElement BuildShortcuts()
+    {
+        var form = Ui.Form();
+        Ui.Section(form, "Atalhos de teclado");
+        Ui.AddHelp(form, "Os atalhos abaixo ficam ativos no aplicativo. Para abrir a tabela de atributos, selecione primeiro um shapefile em Conteúdos.");
+        var table = new System.Data.DataTable();
+        table.Columns.Add("Área", typeof(string));
+        table.Columns.Add("Atalho", typeof(string));
+        table.Columns.Add("Ação", typeof(string));
+        table.Rows.Add("Conteúdos", "Ctrl+Alt+↑", "Expandir todas as pastas");
+        table.Rows.Add("Conteúdos", "Ctrl+Alt+↓", "Recolher todas as pastas");
+        table.Rows.Add("GIS", "Ctrl+T", "Abrir a tabela de atributos do shapefile selecionado");
+        table.Rows.Add("Projeto", "Ctrl+S", "Salvar o projeto");
+        table.Rows.Add("Painéis", "Ctrl+Shift+K", "Mostrar Ferramentas e focar a busca");
+        table.Rows.Add("Painéis", "Ctrl+Shift+L", "Mostrar Conteúdos e focar a busca");
+        table.Rows.Add("Conteúdos", "F2", "Renomear o item selecionado");
+        table.Rows.Add("Conteúdos", "Delete", "Remover o item selecionado");
+        table.Rows.Add("Ajuda", "F1", "Abrir o manual");
+        table.Rows.Add("Faixa de opções", "Ctrl+F1", "Fixar ou desafixar a faixa de opções");
+        table.Rows.Add("Gráficos", "Ctrl+Alt+← / → ou Ctrl+Shift+← / →", "Navegar entre gráficos salvos");
+        table.Rows.Add("Tabelas", "Ctrl+C / Ctrl+V", "Copiar e colar células nas grades compatíveis");
+        var grid = new DataGrid
+        {
+            ItemsSource = table.DefaultView,
+            IsReadOnly = true,
+            CanUserAddRows = false,
+            AutoGenerateColumns = true,
+            MinColumnWidth = 110,
+            MinHeight = 340,
+        };
+        form.Children.Add(grid);
+        return Ui.Scroll(form);
     }
 }

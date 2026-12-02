@@ -676,13 +676,16 @@ internal static partial class DesktopTests
             await chartView.RemoveRows(new[] { 1 });
             Check(
                 chartView.CurrentConfig["excluded"]!.AsArray().Count == 1
-                    && chartView.CurrentConfig["fits"] == null,
-                "remoção invalida o ajuste anterior"
+                    && chartView.CurrentConfig["fits"] is JsonArray refreshedFits
+                    && refreshedFits.Count == 1,
+                "remoção recalcula automaticamente o ajuste anterior"
             );
             await chartView.UndoRemoval();
             Check(
-                chartView.CurrentConfig["excluded"]!.AsArray().Count == 0,
-                "desfazer remoção no gráfico WPF"
+                chartView.CurrentConfig["excluded"]!.AsArray().Count == 0
+                    && chartView.CurrentConfig["fits"] is JsonArray restoredFits
+                    && restoredFits.Count == 1,
+                "desfazer remoção recalcula novamente o ajuste no gráfico WPF"
             );
             var x2Input = LogicalControls<ComboBox>(chartView)
                 .Single(c => System.Windows.Automation.AutomationProperties.GetAutomationId(c) == "Chart.X2");

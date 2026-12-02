@@ -93,7 +93,7 @@ Informe o nome e grave a nova tabela no projeto. Ao unir IFC2025 e IFC2026, os r
 ### Finalidade
 Relaciona medições da mesma árvore, parcela, talhão, lote ou projeto ao longo do tempo. Requer uma coluna de ano ou data e os campos que serão comparados.
 ### Identificação
-Árvore e parcela usam as chaves de Configurações → Identificação. Talhão e lote usam as colunas correspondentes disponíveis na origem, e projeto usa Contexto_ID ou Grupo quando houver. A data é retirada da identidade para encontrar a mesma unidade em ocasiões distintas. Selecione um ou mais níveis; cada nível gera uma tabela própria. Confira as chaves exibidas antes de executar para garantir que unidades de bases diferentes não sejam misturadas nem separadas indevidamente.
+Árvore, parcela, talhão e lote usam as chaves de Configurações → Identificação. O pareamento retira a data e não acrescenta origem/contexto automaticamente, para encontrar a mesma unidade entre arquivos de anos diferentes. Se códigos se repetirem entre unidades distintas, inclua um campo estável como parte da chave correspondente nas Configurações. Projeto usa Contexto_ID ou Grupo quando houver. Selecione um ou mais níveis; cada nível gera uma tabela própria. Confira as chaves exibidas antes de executar.
 ### Como usar
 Escolha a tabela, a coluna temporal, as variáveis e o nível de pareamento. Selecione o formato de saída e a regra para registros repetidos. A opção que exige valor único interrompe a operação ao detectar duplicatas; uma agregação deve representar uma decisão metodológica consciente.
 ### Conferência
@@ -106,7 +106,7 @@ Cria campos por expressão ou concatenação. É útil para preparar códigos, g
 Escolha a tabela e as colunas de origem, dê nome à nova coluna e escreva a expressão usando `[Nome da coluna]`. Revise a prévia e as definições antes de gravar. Expressão vazia concatena as colunas escolhidas com o separador informado.
 ### Funções e exemplos
 `ESQUERDA([Código]; 6)` extrai os seis primeiros caracteres. `MEIO([Código]; 12; 3)` começa na posição 12 e extrai três caracteres: a contagem começa em 1. `SE([DAP] > 20; "Maior"; "Menor")` cria uma classificação.
-O editor também oferece DIREITA, ANTES, DEPOIS, CONTEM, SUBSTITUIR, MAIUSCULA, MINUSCULA, APARAR, TAMANHO e operadores aritméticos; `&` junta textos. Use ponto nos decimais das expressões.
+O editor também oferece DIREITA, ANTES, DEPOIS, CONTEM, SUBSTITUIR, MAIUSCULA, MINUSCULA, APARAR, TAMANHO e operadores aritméticos; `&` junta textos. Para duas colunas de data em `DD/MM/AAAA`, use `DIAS([Início]; [Fim])`, `MESES([Início]; [Fim])` ou `ANOS([Início]; [Fim])`. O resultado é a diferença de calendário de Fim menos Início: DIAS conta dias, MESES conta meses completos e ANOS conta anos completos; datas invertidas produzem resultado negativo. Use ponto nos decimais das expressões.
 ### Resultado
 As colunas ficam disponíveis nas operações seguintes. Confira o comando de gravação: nas tabelas DLB selecionadas, a ferramenta permite gravar os campos na própria tabela, preservando as demais tabelas do banco. A prévia contém apenas uma pequena parte das linhas e não substitui a validação de toda a base.
 
@@ -264,6 +264,8 @@ Compara modelos cadastrados em Crescimento e produção. Selecione até 12 model
 `IMA(t) = V(t) / t`. O ICA instantâneo usa derivada numérica em relação à idade em anos. O ICA anual usa `V(t) − V(t − 1 ano)`, quando as avaliações existem. As unidades originais dos coeficientes são respeitadas na avaliação da equação.
 ### Resultados
 O gráfico mostra IMA e ICA e marca cruzamentos. O relatório registra faixa, extremos e cruzamentos encontrados. Uma idade de cruzamento do ICA por diferença anual pode não coincidir com o máximo exato do IMA contínuo.
+### Curvas com índice de sítio (IS)
+Quando uma equação de crescimento usa IS como entrada, escolha **Usar IS fixo salvo na equação** ou uma curva-guia de sítio salva. Ao escolher a curva-guia, o aplicativo cria até nove variantes com os valores de IS calculados para as classes/curvas daquele gráfico. Marque as variantes que deseja analisar; as nove opções do mesmo modelo começam agrupadas no gráfico e podem ser reorganizadas arrastando-as. Confirme que a entrada IS da equação corresponde à variável usada pelo modelo-guia, à idade-base e à unidade da curva-guia. A seleção vale só para essa análise e não altera o IS fixo registrado na equação. Gráficos de sítio antigos precisam ser reaplicados e salvos para guardar a fórmula e os coeficientes exatos da curva-guia.
 ### Interpretação
 Um cruzamento pode representar máximo ou mínimo; confirme a forma da curva. Ausência de cruzamento significa ausência detectada no intervalo analisado. Curvas coincidentes não fornecem uma idade única de culminação, e valores negativos ou não finitos precisam ser investigados.
 
@@ -330,6 +332,10 @@ Cadastre curvas com ID, família, fórmula, coeficientes, ano e versão vigente.
 Mapeie idade e demais preditores, com origem, coluna, unidade, fator e agregação por parcela quando aplicável. Uma equação com várias entradas precisa de todas elas válidas; o nome do modelo não substitui o mapeamento.
 ### Aplicações
 As curvas alimentam comparações, ICA/IMA e projeções do Ativo biológico. Nas projeções proporcionais, o denominador avaliado na condição inicial precisa ser válido e diferente de zero.
+### Referências fixas em equações ajustadas
+Ao registrar uma equação ajustada que usa IS como entrada fixa, escolha **Média geral do ajuste**, **Média de IS no intervalo de idade** ou **Valor informado**. A média geral é a média X2 do ajuste; para a média por intervalo, informe os limites de idade e recalcule após qualquer alteração. O resultado é salvo como entrada fixa do modelo junto ao método, valor, quantidade de observações, intervalo (quando aplicável), tabela/planilha de origem e informações do ajuste. Ao abrir uma equação salva para edição, esse resumo aparece com o valor e a proveniência; equações antigas sem esses metadados são identificadas como referência antiga sem critério registrado.
+### Calibração inversa
+No catálogo de Crescimento e produção, selecione uma equação e use **Calibração inversa**. Escolha qual variável independente resolver, informe os valores das demais entradas, a resposta Y desejada e os limites inferior e superior. A tabela mostra cada solução encontrada, Y calculado e resíduo. A busca amostra a faixa e aplica bisseção nos trechos com mudança de sinal; informe limites que façam sentido no domínio do modelo, pois a ferramenta não verifica extrapolação e tangências podem não ser encontradas. Y deve estar na unidade usada no ajuste original, e os valores das entradas devem respeitar as unidades da equação. A ferramenta não altera nem ativa o modelo. Se a variável resolvida for IS, pode comparar o resultado às nove classes de um gráfico-guia salvo; essa comparação é indicativa e requer confirmação da variável, idade-base e unidade compatíveis.
 ### Exemplo
 Uma curva cuja idade é medida em meses exige conversão correta quando a análise é pedida em anos. Confira a vigência por ID e a faixa de calibração antes de projetar muitos anos além das medições disponíveis.
 
@@ -342,6 +348,8 @@ A idade-base fornece a referência comum para comparar sítios. Nos gráficos qu
 Cadastre ou registre o modelo ajustado, confirme o ID e sua vigência e verifique algumas observações conhecidas. Compare classes somente depois de conferir a equivalência das unidades e do conceito de altura usado.
 ### Cuidados
 Altura dominante e altura média são indicadores diferentes. O fato de uma coluna se chamar H não determina seu significado. Classificação de sítio depende do modelo, da idade-base e da qualidade das observações; não atribua equivalência entre classes de modelos diferentes sem verificar suas definições.
+### Referência das nove curvas
+Os valores de IS exibidos nas nove curvas são calculados pela equação-guia selecionada na idade-base, conforme as classes configuradas no gráfico. O gráfico salvo guarda uma cópia da equação e dos coeficientes usados. Para disponibilizar essa referência em ICA/IMA ou na calibração inversa, aplique novamente e salve gráficos antigos na versão atual do aplicativo. Confira se a variável usada pelo modelo-guia, idade-base e unidade do IS são compatíveis com a equação de crescimento antes de comparar curvas.
 
 ## Regressões salvas e famílias de modelos
 ### Dois cadastros
@@ -354,9 +362,19 @@ Coeficientes redundantes ou uma base sem variação suficiente podem tornar o aj
 # Planejamento de campo e GIS
 ## GIS: mapa e camadas
 ### Entradas
-O mapa lê shapefiles, rasteres GeoTIFF e grades ASCII ESRI (`.asc`) do projeto. Ao adicionar uma grade ASCII, informe o EPSG porque esse formato não guarda o sistema de coordenadas. No menu de contexto do arquivo ASCII, use **Salvar como GeoTIFF…** para exportar os valores float32 e o georreferenciamento. Em rasters, **Recortar por shapefile…** cria um GeoTIFF para cada polígono, com nomes vindos de um campo do DBF; oferece recorte pela extensão, inclusão de pixels tocados pela borda, prefixo, sufixo e NoData. O recorte aceita ASCII e GeoTIFF float32 ou RGB/RGBA de 8 bits; lê rasters GeoTIFF sem compressão, LZW, Deflate ou PackBits. Os GeoTIFFs de saída são gravados sem compressão.
+O mapa lê shapefiles, rasteres GeoTIFF e grades ASCII ESRI (`.asc`) do projeto. Ao adicionar uma grade ASCII, informe o EPSG porque esse formato não guarda o sistema de coordenadas. No menu de contexto do arquivo ASCII, use **Salvar como GeoTIFF…** para exportar os valores float32 e o georreferenciamento. A ferramenta **Clip** recorta rasters por cada polígono de um shapefile, ou filtra pontos e recorta polígonos de uma camada vetorial. Rasters geram um GeoTIFF por polígono com nomes vindos de um campo do DBF; vetores mantêm os atributos originais e geram outro shapefile. Camadas vetoriais precisam estar no mesmo sistema de coordenadas. O recorte raster aceita ASCII e GeoTIFF float32 ou RGB/RGBA de 8 bits; lê rasters GeoTIFF sem compressão, LZW, Deflate ou PackBits. Os GeoTIFFs de saída são gravados sem compressão.
+**Mosaicar GeoTIFFs** combina arquivos de uma pasta pelo padrão informado ou cria mosaicos em lote, agrupando pelo sufixo após o último sublinhado; também pode agrupar pelo prefixo antes de um marcador (como `_max`). O método de sobreposição pode manter o primeiro/último pixel válido, escolher máximo/mínimo ou calcular média sucessiva. É possível definir resolução, reamostragem, NoData e atribuir um EPSG a rasters sem CRS; essa atribuição não reprojeta coordenadas. As entradas precisam ter o mesmo EPSG e número de bandas; a ferramenta não reprojeta. Aceita GeoTIFF clássico com amostras float32 ou RGB/RGBA uint8, e grava float32 sem compressão, com limite de 40 milhões de amostras por saída.
+**Definir EPSG de GeoTIFF** cria cópias em uma pasta de saída com o EPSG informado nos metadados, sem alterar as coordenadas nem os arquivos originais. Pode substituir o código reconhecido se essa opção for marcada. A saída é float32 sem compressão; EPSGs aceitos: 4326, 3857, UTM WGS84 (32601–32660/32701–32760) e SIRGAS 2000 / UTM 18S–25S (31978–31985).
+### Ferramentas LiDAR
+O **Pré-processamento LiDAR** executa por projeto as etapas LAStools de catálogo, tiling com buffer, remoção de ruído, classificação do terreno e DTM, thinning, normalização, CHM, DSM e métricas de dossel/exportação XYZ. Selecione a pasta-base, subpasta dos LAZ e projetos; revise parâmetros e saídas opcionais antes de executar. Configure a pasta `bin` do LAStools em Configurações → Ferramentas LiDAR; esse caminho fica no computador local. O pipeline usa `lasinfo64`, `lastile64`, `lasnoise64`, `lasground_new64`, `las2dem64`, `lasthin64`, `lasgrid64`, `lascanopy64` e `las2txt64`. Opcionalmente, mosaica GeoTIFFs ao final: informe um ou mais sufixos finais separados por vírgula ou ponto e vírgula; sem sufixo informado, usa todos os grupos encontrados. O agrupamento ocorre por sufixo dentro de cada pasta DTM, CHM, DSM ou métricas, exige dois ou mais TIFs, grava `*_mosaic.tif` na mesma pasta e mantém os tiles. Se as entradas não tiverem EPSG reconhecido, informe o EPSG real para atribuí-lo às saídas; isso não reprojeta as coordenadas. Ao adicionar um GeoTIFF sem EPSG ao mapa, o aplicativo também permite atribuir o código no projeto.
+
+**Detecção de árvores individuais (ITS)** processa LAS/LAZ normalizados com Z em metros de altura acima do terreno. A leitura LAS/LAZ é direta, sem conversão para TXT nem dependência de LAStools. Os pontos filtrados são distribuídos em arquivos temporários por blocos com buffer; um bloco é carregado por vez. O limite é 2 milhões de pontos filtrados por bloco; reduza o tamanho do bloco se esse limite for atingido. Escolha entre P85 + NMS (padrão do GRID SEARCH), janela variável de altura (Popescu & Wynne) e máximos 3D com espaçamento adaptativo inspirado em Li et al. (2012). Os artigos mostram que o desempenho depende do tipo e da densidade do povoamento; compare com árvores de referência antes de selecionar um método para inventário. Gera shapefile 3D adicionado ao mapa, GeoJSON 3D, CSV das árvores detectadas e resumo CSV por nuvem. A revisão bibliográfica e os detalhes de cada método estão em `docs/LIDAR_ITS_ALGORITMOS.md`.
+As métricas cúbica e desvio padrão e a conversão ASCII→GeoTIFF são internas em C#. A conversão salva float32 sem compressão; informe EPSG quando os rasters tiverem sistema de referência conhecido.
+**Desvio padrão da elevação** e **Média cúbica da elevação** agregam pontos XYZ por célula, com tamanho de célula, EPSG, NoData, mínimo de pontos e sufixo configuráveis. O desvio padrão é amostral (`n - 1`) e exige ao menos dois pontos; a média cúbica é `cbrt(média(z³))`. As saídas podem ser GeoTIFF, ASCII ESRI ou ambas. O processamento é interno em C# e não exige FUSION nem LAStools. Entradas tabulares aceitas: TXT, CSV, XYZ e PTS, com X/Y/Z em cabeçalho ou nas três primeiras colunas. Arquivos LAS sem compressão também são aceitos; LAZ comprimido não é suportado.
 ### Navegação e visibilidade
-Adicione camadas em Conteúdos, arraste para mover e use a roda para aproximar ou afastar. O checkbox da camada controla sua exibição. Duplo clique em um vetor ou raster abre o mapa e enquadra sua extensão. O mapa base usa OpenStreetMap e pode precisar de rede para carregar regiões ainda não disponíveis no cache.
+Adicione camadas em Conteúdos, arraste para mover e use a roda para aproximar ou afastar. O checkbox da camada controla sua exibição. Duplo clique em um vetor ou raster abre o mapa e enquadra sua extensão. No menu de contexto de um raster ASCII ou GeoTIFF, escolha **Simbologia raster** para selecionar a rampa de cores e informar os limites mínimo e máximo; vazios usam os extremos válidos dos dados. O zoom de raster preserva os pixels com vizinho mais próximo. Na aba **GIS** da faixa superior, clique em **Identificar pixel** e depois no mapa para ver o valor de cada raster numérico visível naquele ponto; sobreposições são listadas juntas. O mapa base usa OpenStreetMap e pode precisar de rede para carregar regiões ainda não disponíveis no cache.
+
+Na **Predição de volume LiDAR**, selecione um campo do shapefile como chave para o resumo. O arquivo `*_resumo_volume.xlsx` agrupa os pixels estimados por valor dessa chave e apresenta quantidade de pixels, média, mediana e desvio padrão amostral.
 ### Projeções
 O leitor tem suporte aos sistemas reconhecidos pelo aplicativo, incluindo geográfico, Web Mercator e Transversa de Mercator/UTM. Projeção desconhecida é informada; ausência de PRJ pode levar à interpretação como longitude/latitude. Para amostragem, use explicitamente coordenadas projetadas em metros.
 ### Interpretação
@@ -400,6 +418,22 @@ Configurações novas valem para operações futuras. Tabelas e versões já cal
 ### Roteiro de conferência
 Confirme primeiro origem, worksheet e cabeçalho; depois colunas e unidades; em seguida identificação, cadastro, altura e modelos. Por fim revise estatística e saída. Esse roteiro ajuda a distinguir erro de dado de erro de configuração.
 
+## Atalhos de teclado
+### Onde consultar
+Abra Projeto → Configurações → **Atalhos** para ver a lista de comandos ativos. Os atalhos são predefinidos. Para abrir atributos, selecione antes um shapefile em Conteúdos.
+### Comandos
+| Atalho | Ação |
+|---|---|
+| Ctrl+Alt+↑ / Ctrl+Alt+↓ | Expandir / recolher todas as pastas de Conteúdos |
+| Ctrl+T | Abrir a tabela de atributos do shapefile selecionado |
+| Ctrl+S | Salvar o projeto |
+| Ctrl+Shift+K / Ctrl+Shift+L | Mostrar Ferramentas / Conteúdos e focar a busca |
+| F2 / Delete | Renomear / remover o item selecionado em Conteúdos |
+| F1 | Abrir o manual |
+| Ctrl+F1 | Fixar ou desafixar a faixa de opções |
+| Ctrl+Alt+← / → ou Ctrl+Shift+← / → | Navegar entre gráficos salvos |
+| Ctrl+C / Ctrl+V | Copiar / colar células nas grades compatíveis |
+
 ## Configurações: inventário, colunas e unidades
 ### Mapeamento
 Relacione os conceitos usados no cálculo aos nomes reais de colunas: talhão, parcela, lote, DAP, altura, data, dimensões da parcela e declinações. O nome apresentado no arquivo pode ser diferente do conceito interno.
@@ -422,9 +456,9 @@ Se o inventário usa o código de talhão e o cadastro usa código de lote, o v�
 
 ## Configurações: identificação
 ### Objetivo
-Define quais colunas distinguem árvore, parcela, talhão e base. Identidade correta impede unir registros diferentes e fornece o vínculo para processos como pareamento temporal, revisão e auditoria.
+Define quais colunas distinguem árvore, parcela, talhão, lote e base. Identidade correta impede unir registros diferentes e fornece o vínculo para processos como pareamento temporal, revisão e auditoria.
 ### Como configurar
-Escolha uma tabela para consultar seus campos e marque as colunas de cada chave. As colunas da base e o tipo de inventário acompanham as identidades. Fonte é uma opção de origem criada na junção, mas outra combinação pode ser mais adequada.
+Escolha uma tabela para consultar seus campos e marque as colunas de cada chave de árvore, parcela, talhão e lote. As colunas da base e o tipo de inventário acompanham as identidades do processamento. No pareamento temporal, a origem não é adicionada à chave por padrão. Fonte é uma opção de origem criada na junção, mas outra combinação pode ser mais adequada.
 ### IFC, IFPC e MISTO
 A coluna configurada para tipo tem prioridade. No automático, o sistema procura campos conhecidos e os nomes de Fonte; quando isso não identifica o tipo, usa a escolha do Processador. Em modo misto, a origem precisa distinguir o tipo de cada linha.
 ### Exemplo

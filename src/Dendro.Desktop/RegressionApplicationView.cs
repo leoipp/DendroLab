@@ -67,7 +67,11 @@ internal sealed class RegressionApplicationView : ToolFormView
     private readonly ComboBox equationSource = Ui.Combo(["Regressões salvas", "Crescimento e produção", "Índice de sítio"]);
     private readonly ComboBox bulkField = Ui.Combo(["X1"], "X1");
     private readonly ComboBox bulkColumn = Ui.Combo([""]);
+    private readonly TextBox bulkStratumValue = Ui.Input("");
+    private readonly TextBlock bulkColumnLabel = Ui.Text("Coluna", 12);
+    private readonly TextBlock bulkValueLabel = Ui.Text("Valor do estrato", 12);
     private readonly Button applyBulk = Ui.Button("Aplicar às selecionadas", () => { });
+    private readonly CheckBox selectAllModels = new() { IsThreeState = true, ToolTip = "Marcar ou desmarcar todas as equações do catálogo" };
     private readonly CheckBox projection = new() { Content = "Projetar para outra ocasião", ToolTip = "Calcula Y₂ = Y₁ × f(X1ᵢ₂, X2ᵢ₂, X3ᵢ₂) / f(X1ᵢ₁, X2ᵢ₁, X3ᵢ₁). Informe os preditores e Y1 da ocasião atual." };
     private readonly TextBox outputName = Ui.Input("Regressoes_aplicadas");
     private readonly DataGrid grid = new()
@@ -92,6 +96,7 @@ internal sealed class RegressionApplicationView : ToolFormView
     private DockPanel? catalogToolbar;
     private SourceChoice[] sources = [];
     private bool loading;
+    private bool updatingSelectAll;
     private int catalogPage;
 
     internal RegressionApplicationView(MainWindow owner, ProjectSession session)
@@ -109,7 +114,7 @@ internal sealed class RegressionApplicationView : ToolFormView
         form.Children.Add(projection);
         Ui.AddHelp(form, "Regressões e curvas de crescimento: desmarcado calcula Y previsto = f(X); marcado projeta Y2 = Y1 × f(i2)/f(i1), usando Y1 e X1/X2/X3 nas duas ocasiões. Para Índice de sítio, desmarcado calcula IS = Y observado × f(idade-base)/f(idade atual); marcado projeta Y observado para a idade i2.");
         Ui.Section(form, "Equações disponíveis");
-        grid.Columns.Add(new DataGridCheckBoxColumn { Header = "Aplicar", Binding = new Binding(nameof(ModelRow.Selected)), Width = 52 });
+        grid.Columns.Add(new DataGridCheckBoxColumn { Header = selectAllModels, Binding = new Binding(nameof(ModelRow.Selected)), Width = 52 });
         grid.Columns.Add(new DataGridTextColumn { Header = "Equação · código", Binding = new Binding(nameof(ModelRow.Name)), IsReadOnly = true, Width = 180 });
         grid.Columns.Add(new DataGridComboBoxColumn { Header = "Estrato · coluna", ItemsSource = Array.Empty<string>(), SelectedItemBinding = new Binding(nameof(ModelRow.StratumColumn)) { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = 145 });
         grid.Columns.Add(new DataGridTextColumn { Header = "Estrato · valor", Binding = new Binding(nameof(ModelRow.StratumValue)) { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = 115 });
@@ -155,14 +160,20 @@ internal sealed class RegressionApplicationView : ToolFormView
         bulkField.Margin = new Thickness(2, 2, 6, 2);
         bulkColumn.Width = 220;
         bulkColumn.Margin = new Thickness(2, 2, 6, 2);
+        bulkStratumValue.Width = 220;
+        bulkStratumValue.Margin = new Thickness(2, 2, 6, 2);
+        bulkStratumValue.Visibility = Visibility.Collapsed;
+        bulkValueLabel.Visibility = Visibility.Collapsed;
         applyBulk.Margin = new Thickness(2);
         bulkRow.Children.Add(Ui.Text("Campo", 12));
         bulkRow.Children.Add(bulkField);
-        bulkRow.Children.Add(Ui.Text("Coluna", 12));
+        bulkRow.Children.Add(bulkColumnLabel);
         bulkRow.Children.Add(bulkColumn);
+        bulkRow.Children.Add(bulkValueLabel);
+        bulkRow.Children.Add(bulkStratumValue);
         bulkRow.Children.Add(applyBulk);
         form.Children.Add(bulkRow);
-        Ui.AddHelp(form, "Selecione várias equações na tabela com Ctrl ou Shift. Escolha um campo e uma coluna e aplique o mesmo mapeamento às linhas selecionadas que usam esse campo.");
+        Ui.AddHelp(form, "Selecione equações individualmente, use a caixa no cabeçalho para marcar todas do catálogo, ou selecione várias com Ctrl/Shift. No preenchimento em lote, aplique coluna, coluna de estrato ou valor de estrato às equações selecionadas.");
         grid.ItemsSource = models.Take(CatalogPageSize).ToArray();
         form.Children.Add(grid);
         Ui.AddHelp(form, "Confira a fórmula e mapeie cada variável para a coluna equivalente. Em Estrato · coluna/valor, escolha a coluna e informe um valor numérico ou textual para limitar aquela equação; deixe a coluna vazia para aplicar à base toda. As demais linhas permanecem na tabela com previsão vazia.");
@@ -177,6 +188,9 @@ internal sealed class RegressionApplicationView : ToolFormView
             if (source.SelectedIndex >= 0) await owner.Execute(LoadColumns);
         };
         grid.SelectionChanged += (_, _) => remove.IsEnabled = grid.SelectedItems.Count > 0;
+        selectAllModels.Checked += (_, _) => { if (!updatingSelectAll) SetAllModelsSelected(true); };
+        selectAllModels.Unchecked += (_, _) => { if (!updatingSelectAll) SetAllModelsSelected(false); };
+        bulkField.SelectionChanged += (_, _) => UpdateBulkMappingControls();
         applyBulk.Click += (_, _) => ApplyBulkMapping();
         remove.Click += (_, _) => { _ = owner.Execute(RemoveSelectedModels); };
         RefreshModels();
@@ -207,12 +221,42 @@ internal sealed class RegressionApplicationView : ToolFormView
         if (targetX3Column != null) targetX3Column.Visibility = project && predictorCount > 2 ? Visibility.Visible : Visibility.Collapsed;
         string selectedBulkField = bulkField.SelectedItem?.ToString() ?? "X1";
         var bulkFields = project
-            ? new[] { "X1", "X2", "X3", "Y1", "X1 · i2", "X2 · i2", "X3 · i2" }
-            : new[] { "X1", "X2", "X3", "Y1" };
+            ? new[] { "X1", "X2", "X3", "Y1", "X1 · i2", "X2 · i2", "X3 · i2", "Estrato · coluna", "Estrato · valor" }
+            : new[] { "X1", "X2", "X3", "Y1", "Estrato · coluna", "Estrato · valor" };
         bulkField.ItemsSource = bulkFields;
         bulkField.SelectedItem = bulkFields.Contains(selectedBulkField, StringComparer.Ordinal) ? selectedBulkField : "X1";
+        UpdateBulkMappingControls();
         grid.Items.Refresh();
     }
+
+    private void UpdateBulkMappingControls()
+    {
+        bool stratumValue = bulkField.SelectedItem?.ToString() == "Estrato · valor";
+        bulkColumnLabel.Visibility = stratumValue ? Visibility.Collapsed : Visibility.Visible;
+        bulkColumn.Visibility = stratumValue ? Visibility.Collapsed : Visibility.Visible;
+        bulkValueLabel.Visibility = stratumValue ? Visibility.Visible : Visibility.Collapsed;
+        bulkStratumValue.Visibility = stratumValue ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SetAllModelsSelected(bool selected)
+    {
+        foreach (var row in models) row.Selected = selected;
+        UpdateSelectAllModels();
+    }
+
+    private void UpdateSelectAllModels()
+    {
+        updatingSelectAll = true;
+        int selectedCount = models.Count(row => row.Selected);
+        selectAllModels.IsChecked = models.Count == 0 || selectedCount == 0 ? false
+            : selectedCount == models.Count ? true : null;
+        updatingSelectAll = false;
+    }
+
+    private void TrackModel(ModelRow row) => row.PropertyChanged += (_, args) =>
+    {
+        if (args.PropertyName == nameof(ModelRow.Selected)) UpdateSelectAllModels();
+    };
 
     internal async Task Initialize(string? initialPath = null, string? initialTable = null)
     {
@@ -273,6 +317,7 @@ internal sealed class RegressionApplicationView : ToolFormView
         foreach (var node in catalog.OfType<JsonObject>().Reverse())
         {
             var row = new ModelRow(RegressionApplication.Read(node)) { Selected = selectedIds.Contains(node.S("id")) };
+            TrackModel(row);
             models.Add(row);
         }
         if (models.Count > 0 && !models.Any(m => m.Selected)) models[0].Selected = true;
@@ -310,6 +355,7 @@ internal sealed class RegressionApplicationView : ToolFormView
                 {
                     Selected = selectedIds.Contains(catalogModel.Model.Id),
                 };
+                TrackModel(row);
                 models.Add(row);
             }
             catch (InvalidDataException)
@@ -422,6 +468,7 @@ internal sealed class RegressionApplicationView : ToolFormView
         catalogPrevious.IsEnabled = catalogPage > 0;
         catalogNext.IsEnabled = (catalogPage + 1) * CatalogPageSize < models.Count;
         remove.IsEnabled = grid.SelectedItems.Count > 0;
+        UpdateSelectAllModels();
     }
 
     private async Task LoadColumns()
@@ -551,6 +598,14 @@ internal sealed class RegressionApplicationView : ToolFormView
                 case "X1 · i2": canApply = projection.IsChecked == true && row.Model.Predictors > 0; if (canApply) row.SetTargetPredictor(0, column); break;
                 case "X2 · i2": canApply = projection.IsChecked == true && row.Model.Predictors > 1; if (canApply) row.SetTargetPredictor(1, column); break;
                 case "X3 · i2": canApply = projection.IsChecked == true && row.Model.Predictors > 2; if (canApply) row.SetTargetPredictor(2, column); break;
+                case "Estrato · coluna":
+                    if (row.StratumColumn != column) row.StratumValue = "";
+                    row.StratumColumn = column;
+                    break;
+                case "Estrato · valor":
+                    canApply = string.IsNullOrWhiteSpace(bulkStratumValue.Text) || row.StratumColumn.Length > 0;
+                    if (canApply) row.StratumValue = bulkStratumValue.Text.Trim();
+                    break;
                 default: canApply = false; break;
             }
             if (canApply) applied++; else skipped++;

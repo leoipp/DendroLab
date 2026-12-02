@@ -1,9 +1,16 @@
 using System.Windows;
+using System.Windows.Media;
 
 namespace Dendro.Desktop;
 
 public static class ShellVisuals
 {
+    public sealed record RasterLegendInfo(Brush Ramp, string Minimum, string Maximum);
+    public static readonly DependencyProperty RasterLegendProperty = DependencyProperty.RegisterAttached(
+        "RasterLegend", typeof(RasterLegendInfo), typeof(ShellVisuals), new PropertyMetadata(null));
+    public static RasterLegendInfo? GetRasterLegend(DependencyObject element) => (RasterLegendInfo?)element.GetValue(RasterLegendProperty);
+    public static void SetRasterLegend(DependencyObject element, RasterLegendInfo? value) => element.SetValue(RasterLegendProperty, value);
+
     public static readonly DependencyProperty PaneHeaderMenuProperty = DependencyProperty.RegisterAttached(
         "PaneHeaderMenu", typeof(bool), typeof(ShellVisuals), new PropertyMetadata(false, (element, args) =>
         {

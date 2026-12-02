@@ -69,11 +69,11 @@ internal static class AsciiGridGeoTiff
         return new AsciiGrid(width, height, x, y, dx, dy, nodata, values);
     }
 
-    internal static GisRasterLayer ReadLayer(string path, string name, int epsg)
+    internal static GisRasterLayer ReadLayer(string path, string name, int epsg, RasterDisplayStyle? style = null)
     {
         if (epsg <= 0) throw new InvalidDataException("Informe o EPSG do raster ASCII para exibi-lo no mapa.");
         var grid = Read(path);
-        var image = Render(grid);
+        var image = Render(grid, style);
         double right = grid.XMin + grid.Width * grid.CellWidth, top = grid.YMin + grid.Height * grid.CellHeight;
         Point[] corners = [GeoTiffReader.ToWorld(new(grid.XMin, top), epsg), GeoTiffReader.ToWorld(new(right, top), epsg),
             GeoTiffReader.ToWorld(new(right, grid.YMin), epsg), GeoTiffReader.ToWorld(new(grid.XMin, grid.YMin), epsg)];
@@ -82,7 +82,7 @@ internal static class AsciiGridGeoTiff
         return new GisRasterLayer(path, name, image, extent);
     }
 
-    internal static BitmapSource Render(AsciiGrid grid)
+    internal static BitmapSource Render(AsciiGrid grid, RasterDisplayStyle? style = null)
     {
         float min = float.PositiveInfinity, max = float.NegativeInfinity;
         for (int i = 0; i < grid.Values.Length; i++)
@@ -94,7 +94,10 @@ internal static class AsciiGridGeoTiff
         }
         int stride = checked(grid.Width * 4);
         byte[] pixels = new byte[checked(stride * grid.Height)];
-        double span = max > min ? max - min : 1;
+        double displayMin = style?.Minimum ?? min, displayMax = style?.Maximum ?? max;
+        if (float.IsFinite(min) && float.IsFinite(max) && displayMin >= displayMax && (style?.Minimum.HasValue == true || style?.Maximum.HasValue == true))
+            throw new InvalidDataException("A faixa de simbologia precisa ter mínimo menor que o máximo real do raster.");
+        double span = displayMax > displayMin ? displayMax - displayMin : 1;
         for (int i = 0; i < grid.Width * grid.Height; i++)
         {
             float value = grid.Values[i * grid.Bands];
@@ -109,13 +112,33 @@ internal static class AsciiGridGeoTiff
             }
             else
             {
-                byte gray = (byte)Math.Clamp(30 + (value - min) / span * 215, 0, 255);
-                pixels[p] = pixels[p + 1] = pixels[p + 2] = gray; pixels[p + 3] = 255;
+                double normalized = Math.Clamp((value - displayMin) / span, 0, 1);
+                Color color = RasterColor(normalized, style?.Palette ?? "Viridis");
+                pixels[p] = color.B; pixels[p + 1] = color.G; pixels[p + 2] = color.R; pixels[p + 3] = 255;
             }
         }
         var image = BitmapSource.Create(grid.Width, grid.Height, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
         image.Freeze();
         return image;
+    }
+
+    internal static Color RasterColor(double value, string palette)
+    {
+        if (palette == "Cinza")
+        {
+            byte gray = (byte)Math.Round(30 + value * 215);
+            return Color.FromRgb(gray, gray, gray);
+        }
+        Color[] stops = palette == "Azul–amarelo–vermelho"
+            ? [Color.FromRgb(49, 54, 149), Color.FromRgb(116, 173, 209), Color.FromRgb(255, 255, 191), Color.FromRgb(244, 109, 67), Color.FromRgb(165, 0, 38)]
+            : [Color.FromRgb(68, 1, 84), Color.FromRgb(59, 82, 139), Color.FromRgb(33, 145, 140), Color.FromRgb(94, 201, 98), Color.FromRgb(253, 231, 37)];
+        double position = Math.Clamp(value, 0, 1) * (stops.Length - 1);
+        int left = Math.Min((int)position, stops.Length - 2);
+        double t = position - left;
+        return Color.FromRgb(
+            (byte)Math.Round(stops[left].R + (stops[left + 1].R - stops[left].R) * t),
+            (byte)Math.Round(stops[left].G + (stops[left + 1].G - stops[left].G) * t),
+            (byte)Math.Round(stops[left].B + (stops[left + 1].B - stops[left].B) * t));
     }
 
     internal static void Write(string inputPath, string outputPath, int epsg)
@@ -130,9 +153,13 @@ internal static class AsciiGridGeoTiff
         WriteFloatGeoTiff(outputPath, grid, epsg);
     }
 
+    internal static void WriteWithoutCrs(string inputPath, string outputPath) => WriteFloatGeoTiff(outputPath, Read(inputPath), 0);
+    internal static void WriteWithoutCrs(string outputPath, AsciiGrid grid) => WriteFloatGeoTiff(outputPath, grid, 0);
+
     private static void WriteFloatGeoTiff(string path, AsciiGrid grid, int epsg)
     {
-        ushort entries = (ushort)(grid.Bands == 4 ? 16 : 15);
+        bool hasCrs = epsg > 0;
+        ushort entries = (ushort)(grid.Bands == 4 ? (hasCrs ? 16 : 15) : (hasCrs ? 15 : 14));
         uint ifdEnd = 8u + 2u + (uint)entries * 12u + 4u;
         byte[] geoKeys = new byte[32];
         ushort[] keys = [1, 1, 0, 3, 1024, 0, 1, (ushort)(epsg == 4326 ? 2 : 1),
@@ -142,7 +169,7 @@ internal static class AsciiGridGeoTiff
         byte[] tie = new byte[48]; PutDouble(tie, 24, grid.XMin); PutDouble(tie, 32, grid.YMin + grid.Height * grid.CellHeight);
         byte[] nodata = Encoding.ASCII.GetBytes(grid.NoData.ToString("R", CultureInfo.InvariantCulture) + "\0");
         uint bitsOffset = ifdEnd, scaleOffset = bitsOffset + (uint)(grid.Bands > 2 ? grid.Bands * 2 : 0), tieOffset = scaleOffset + (uint)scale.Length;
-        uint keysOffset = tieOffset + (uint)tie.Length, nodataOffset = keysOffset + (uint)geoKeys.Length;
+        uint keysOffset = tieOffset + (uint)tie.Length, nodataOffset = keysOffset + (uint)(hasCrs ? geoKeys.Length : 0);
         uint dataOffset = nodataOffset + (uint)nodata.Length;
         ulong byteCount = (ulong)grid.Values.Length * sizeof(float);
         if ((ulong)dataOffset + byteCount > uint.MaxValue) throw new InvalidDataException("O GeoTIFF excede o limite do formato TIFF clássico (4 GB).");
@@ -151,8 +178,9 @@ internal static class AsciiGridGeoTiff
         {
             (256,4,1,(uint)grid.Width),(257,4,1,(uint)grid.Height),(258,3,(uint)grid.Bands,grid.Bands > 2 ? bitsOffset : 32),(259,3,1,1),(262,3,1,grid.Bands > 1 ? 2u : 1u),
             (273,4,1,dataOffset),(277,3,1,(uint)grid.Bands),(278,4,1,(uint)grid.Height),(279,4,1,bytes),(284,3,1,1),
-            (339,3,(uint)grid.Bands,grid.Bands > 2 ? bitsOffset + (uint)(grid.Bands * 2) : 3),(33550,12,3,scaleOffset),(33922,12,6,tieOffset),(34735,3,16,keysOffset),(42113,2,(uint)nodata.Length,nodataOffset),
+            (339,3,(uint)grid.Bands,grid.Bands > 2 ? bitsOffset + (uint)(grid.Bands * 2) : 3),(33550,12,3,scaleOffset),(33922,12,6,tieOffset),(42113,2,(uint)nodata.Length,nodataOffset),
         };
+        if (hasCrs) tags.Add((34735, 3, 16, keysOffset));
         if (grid.Bands == 4) tags.Add((338, 3, 1, 2));
         using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, FileOptions.SequentialScan);
         using var writer = new BinaryWriter(stream);
@@ -169,7 +197,7 @@ internal static class AsciiGridGeoTiff
             for (int i = 0; i < grid.Bands; i++) writer.Write((ushort)32);
         if (grid.Bands > 2)
             for (int i = 0; i < grid.Bands; i++) writer.Write((ushort)3);
-        writer.Write(scale); writer.Write(tie); writer.Write(geoKeys); writer.Write(nodata);
+        writer.Write(scale); writer.Write(tie); if (hasCrs) writer.Write(geoKeys); writer.Write(nodata);
         byte[] row = new byte[checked(grid.Width * grid.Bands * sizeof(float))];
         for (int r = 0; r < grid.Height; r++)
         {
