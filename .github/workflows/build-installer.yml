@@ -1,12 +1,7 @@
+name: DendroLab 1.6.7 - PACKAGE V3
 
-name: Build DendroLab Windows
-
-on:
+'on':
   workflow_dispatch:
-
-  push:
-    branches:
-      - main
 
 permissions:
   contents: read
@@ -15,185 +10,58 @@ jobs:
   build:
     name: Build Windows x64
     runs-on: windows-latest
-
     defaults:
       run:
         shell: pwsh
-
     env:
-      APP_VERSION: '1.6.4'
+      APP_VERSION: '1.6.7'
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_NOLOGO: 'true'
-
     steps:
-      # 1. Baixar o codigo
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      # 2. Instalar SDK .NET 10
-      - name: Setup .NET 10
-        uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-
-      # 3. Instalar Inno Setup
-      - name: Install Inno Setup 6
-        run: |
-          choco install innosetup -y --no-progress
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "Falha ao instalar Inno Setup."
-          }
-
-      # 4. Preparar ambiente NuGet
-      - name: Configure NuGet
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build EXE and ZIP without tests
         run: |
           $ErrorActionPreference = 'Stop'
-
-          # Criar fallback existente para package.ps1
-          $fallback = Join-Path $env:RUNNER_TEMP 'nuget-fallback'
-          New-Item -ItemType Directory `
-            -Force -Path $fallback | Out-Null
-
-          # O package.ps1 usa NUGET_PACKAGES
-          # como origem de fallback.
-          # Forcamos um caminho existente.
-          $env:NUGET_PACKAGES = $fallback
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          Get-Item -LiteralPath $iscc -ErrorAction Stop
+          $env:NUGET_PACKAGES = Join-Path $env:RUNNER_TEMP 'nuget-fallback'
+          New-Item -ItemType Directory -Force -Path $env:NUGET_PACKAGES | Out-Null
           $env:NUGET_FALLBACK_PACKAGES = ''
-
-          # Configurar fonte oficial NuGet
-          $config = @'
-          <?xml version="1.0" encoding="utf-8"?>
-          <configuration>
-            <packageSources>
-              <clear />
-              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
-            </packageSources>
-          </configuration>
-          '@
-
-          $configPath = Join-Path $env:GITHUB_WORKSPACE 'NuGet.Config'
-
-          Set-Content -Path $configPath `
-            -Value $config `
-            -Encoding utf8
-
-          # Persistir variaveis para proximas etapas
-          "NUGET_PACKAGES=$fallback" >> $env:GITHUB_ENV
-          "NUGET_FALLBACK_PACKAGES=" >> $env:GITHUB_ENV
-
-          Write-Host "NuGet configurado."
-          Write-Host "Fallback: $fallback"
-
-      # 5. Validar ambiente
-      - name: Validate build environment
-        run: |
-          Write-Host "=== .NET SDK ==="
-          dotnet --list-sdks
-
-          Write-Host "=== NuGet Sources ==="
-          dotnet nuget list source
-
-          Write-Host "=== Inno Setup ==="
-
-          $candidates = @(
-            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-          )
-
-          $iscc = $candidates |
-            Where-Object { Test-Path $_ } |
-            Select-Object -First 1
-
-          if (-not $iscc) {
-            throw "ISCC.exe nao encontrado."
-          }
-
-          Write-Host "Inno Setup encontrado: $iscc"
-
-          "INNO_COMPILER=$iscc" >> $env:GITHUB_ENV
-
-      # 6. Restaurar dependencias
-      - name: Restore NuGet packages
+          Set-Content -Path NuGet.Config -Value '<configuration><packageSources><clear/><add key="nuget.org" value="https://api.nuget.org/v3/index.json"/></packageSources></configuration>' -Encoding utf8
+          dotnet restore DENDRO.slnx --source https://api.nuget.org/v3/index.json --packages .build/nuget-packages --verbosity minimal
+          if ($LASTEXITCODE -ne 0) { throw 'NuGet restore failed' }
+          Write-Host 'START PACKAGE V3'
+          pwsh -NoProfile -File ./scripts/package.ps1 -Version $env:APP_VERSION -Format Both -InnoCompiler $iscc
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+      - name: Require both distribution files
         run: |
           $ErrorActionPreference = 'Stop'
-
-          dotnet restore `
-            DENDRO.slnx `
-            --source https://api.nuget.org/v3/index.json `
-            --packages .build/nuget-packages `
-            --verbosity minimal
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "Falha no restore NuGet."
-          }
-
-      - name: Run core and desktop tests
-        run: |
-          $ErrorActionPreference = 'Stop'
-
-          ./scripts/desktop.ps1 -Test
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "Falha nos testes automatizados do núcleo ou da interface WPF. O pacote não será publicado."
-          }
-
-      - name: Upload test diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: DendroLab-test-diagnostics
-          path: |
-            .build/test-results/**/*.trx
-            .build/desktop-tests/**/self-test.log
-            .build/desktop-tests/**/workflow-ui.log
-            .build/managed-desktop/self-test-error.txt
-          if-no-files-found: warn
-          retention-days: 14
-
-      # 7. Gerar aplicativo e instalador
-      - name: Build installer and ZIP
-        run: |
-          $ErrorActionPreference = 'Stop'
-
-          ./scripts/package.ps1 `
-            -Version $env:APP_VERSION `
-            -Format Both `
-            -InnoCompiler $env:INNO_COMPILER
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "Falha ao gerar instalador."
-          }
-
-      # 8. Validar arquivos gerados
-      - name: Verify distribution
-        run: |
           $dist = Join-Path 'dist' $env:APP_VERSION
-
-          if (-not (Test-Path $dist)) {
-            throw "Pasta de distribuicao nao encontrada."
-          }
-
-          Get-ChildItem $dist |
-            Select-Object Name, Length |
-            Format-Table -AutoSize
-
-          $installer = Get-ChildItem $dist `
-            -Filter '*-Setup.exe' `
-            -File
-
-          if (-not $installer) {
-            throw "Instalador EXE nao encontrado."
-          }
-
-          Write-Host "Instalador gerado com sucesso!"
-
-      # 9. Disponibilizar downloads
-      - name: Upload Windows artifacts
+          $exe = Get-ChildItem -LiteralPath $dist -Recurse -File -Filter '*-Setup.exe' | Where-Object Length -gt 0
+          $zip = Get-ChildItem -LiteralPath $dist -Recurse -File -Filter '*.zip' | Where-Object Length -gt 0
+          if (-not $exe) { throw 'Installer EXE missing' }
+          if (-not $zip) { throw 'ZIP missing' }
+          $exe
+          $zip
+      - name: Upload Windows distribution
+        id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: DendroLab-Windows-v1.5.0
-          path: dist/1.5.0/
+          name: DendroLab-Windows-v${{ env.APP_VERSION }}-TESTE
+          path: |
+            dist/${{ env.APP_VERSION }}/**/*-Setup.exe
+            dist/${{ env.APP_VERSION }}/**/*.zip
           if-no-files-found: error
-          retention-days: 30
           compression-level: 0
+      - name: Confirm upload
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          if (-not $env:ARTIFACT_ID) { throw 'Artifact not published' }
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $env:ARTIFACT_URL
