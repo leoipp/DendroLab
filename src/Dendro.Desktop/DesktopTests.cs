@@ -1042,19 +1042,11 @@ internal static partial class DesktopTests
         string bank = window.Session.ProjectReference(Path.Combine(window.Session.ProjectWorkFolder(), "Uniao_UI.dlb"));
         var hash = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Dendro.Core.Tabular.CompactBankFile.Location(window.Session.Resolve(bank)).File));
         await window.OpenTable(bank);
-        await WithDialog(
-            () => window.RenameContent(bank),
-            "Renomear",
-            inspect: dialog =>
-            {
-                var input = LogicalControls<TextBox>(dialog)
-                    .Single(t =>
-                        System.Windows.Automation.AutomationProperties.GetAutomationId(t)
-                        == "ContentName"
-                    );
-                input.Text = "Inventários anuais";
-            }
-        );
+        await window.RenameContent(bank);
+        var input = Controls<TextBox>(window)
+            .Single(t => System.Windows.Automation.AutomationProperties.GetAutomationId(t) == "ContentName");
+        input.Text = "Inventários anuais";
+        window.CompleteInlineContentRename(commit: true);
         Check(
             window.Session.ContentName(bank) == "Inventários anuais",
             "renomear conteúdo altera o nome exibido"
@@ -1076,26 +1068,22 @@ internal static partial class DesktopTests
         var graph = window.Session.Meta.Arr("charts").OfType<JsonObject>().First();
         string key = ChartView.Identity(graph);
         int count = window.Session.Meta.Arr("charts").Count;
-        await WithDialog(
-            () => window.RenameContent(graph.S("path"), graph),
-            "Renomear",
-            inspect: dialog =>
-            {
-                LogicalControls<TextBox>(dialog)
-                    .Single(t =>
-                        System.Windows.Automation.AutomationProperties.GetAutomationId(t)
-                        == "ContentName"
-                    )
-                    .Text = "Relação DAP e altura";
-            }
-        );
+        await window.RenameContent(graph.S("path"), graph);
+        input = Controls<TextBox>(window)
+            .Single(t => System.Windows.Automation.AutomationProperties.GetAutomationId(t) == "ContentName");
+        input.Text = "Relação DAP e altura";
+        window.CompleteInlineContentRename(commit: true);
         Check(
             window.Session.ContentName(graph.S("path"), graph) == "Relação DAP e altura"
                 && ChartView.Identity(graph) == key
                 && window.Session.Meta.Arr("charts").Count == count,
             "renomear gráfico preserva identidade e ajustes"
         );
-        await WithDialog(() => window.RenameContent(bank), "Cancelar");
+        await window.RenameContent(bank);
+        input = Controls<TextBox>(window)
+            .Single(t => System.Windows.Automation.AutomationProperties.GetAutomationId(t) == "ContentName");
+        input.Text = "Nome cancelado";
+        window.CompleteInlineContentRename(commit: false);
         Check(
             window.Session.ContentName(bank) == "Inventários anuais",
             "cancelar mantém o nome anterior"

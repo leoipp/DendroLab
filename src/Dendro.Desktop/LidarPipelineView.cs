@@ -46,7 +46,7 @@ internal sealed class LidarPipelineView : DockPanel
         var projectActions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 4) };
         projectActions.Children.Add(refresh); projectActions.Children.Add(selectAll); form.Children.Add(projectActions);
         Ui.Field(form, "Projetos (marque um ou mais)", projects);
-        Ui.Field(form, "Subpasta de LAZ originais dentro de cada projeto", inputSubfolder);
+        Ui.Field(form, "Subpasta de arquivos LAS/LAZ originais dentro de cada projeto", inputSubfolder);
 
         Ui.Section(form, "Parâmetros do pipeline");
         Ui.Field(form, "Buffer de tiling (m)", buffer); Ui.Field(form, "Passo do filtro de ruído (m)", noiseStep);

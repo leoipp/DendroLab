@@ -54,6 +54,12 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, bool> contentsExpansion = new(StringComparer.Ordinal);
     private bool resetContentsExpansion;
     private Point contentDragOrigin;
+    private TreeViewItem? renamingContentNode;
+    private TextBox? renamingContentEditor;
+    private TextBlock? renamingContentLabel;
+    private object? renamingContentTag;
+    private string renamingContentOriginal = "";
+    private bool committingContentRename;
     private bool chartFullScreen;
     private bool fullScreenContentsHidden, fullScreenToolsHidden;
     private Visibility fullScreenRibbonVisibility, fullScreenStatusVisibility;
@@ -652,7 +658,11 @@ public partial class MainWindow : Window
         node.Tag = new ContentGroupReference(id, type);
         node.ToolTip = "Arraste arquivos deste tipo para o grupo, ou use o menu de contexto para movê-los.";
         node.ContextMenu = new ContextMenu();
-        Menu(node, "Renomear grupo…", CommandIconKind.Rename, () => RenameContentGroup(id));
+        Menu(node, "Renomear grupo", CommandIconKind.Rename, () =>
+        {
+            BeginInlineContentRename(node);
+            return Task.CompletedTask;
+        });
         Menu(node, "Excluir grupo…", CommandIconKind.Remove, () =>
         {
             if (!Ui.Confirm("Excluir grupo", $"O grupo '{group.S("name")}' será removido. Os conteúdos voltarão para a lista de { (type == "spreadsheet" ? "planilhas" : "dados vetoriais")}.", "Excluir grupo", destructive: true))
@@ -713,28 +723,6 @@ public partial class MainWindow : Window
         dialog.MinWidth = 420;
         dialog.MinHeight = 190;
         dialog.ResizeMode = ResizeMode.NoResize;
-        dialog.ShowDialog();
-        return Task.CompletedTask;
-    }
-
-    private Task RenameContentGroup(string id)
-    {
-        var group = ContentGroups("spreadsheet").Concat(ContentGroups("vector")).FirstOrDefault(candidate => candidate.S("id") == id);
-        if (group == null) return Task.CompletedTask;
-        var form = Ui.Form();
-        var name = Ui.Input(group.S("name"));
-        Ui.Field(form, "Nome do grupo", name);
-        Window dialog = null!;
-        var save = Ui.Button("Salvar nome", () =>
-        {
-            string label = name.Text.Trim();
-            if (label.Length == 0) throw new InvalidOperationException("Informe um nome para o grupo.");
-            if (ContentGroups(group.S("type")).Any(candidate => candidate.S("id") != id && string.Equals(candidate.S("name"), label, StringComparison.CurrentCultureIgnoreCase)))
-                throw new InvalidOperationException("Já existe um grupo com esse nome nesta categoria.");
-            group["name"] = label; Session.Touch(); RefreshTree(); dialog.DialogResult = true;
-        });
-        var cancel = Ui.Button("Cancelar", () => dialog.DialogResult = false);
-        dialog = Ui.Dialog("Renomear grupo", Ui.WithToolbar(form, save, cancel), 480, 240);
         dialog.ShowDialog();
         return Task.CompletedTask;
     }
@@ -1060,7 +1048,11 @@ public partial class MainWindow : Window
             }
             if ((itemGroupType is "spreadsheet" or "vector") && !processingOutput) AddMoveToGroupMenu(item, path, itemGroupType);
             item.ContextMenu.Items.Add(new Separator());
-            Menu(item, "Renomear…", CommandIconKind.Rename, () => RenameContent(path));
+            Menu(item, "Renomear", CommandIconKind.Rename, () =>
+            {
+                BeginInlineContentRename(item);
+                return Task.CompletedTask;
+            });
             Menu(item, "Remover", CommandIconKind.Remove, () => RemoveContentFiles(path));
             foreach (var chart in chartsByPath[path])
             {
@@ -1087,7 +1079,11 @@ public partial class MainWindow : Window
                     }
                 );
                 node.ContextMenu.Items.Add(new Separator());
-                Menu(node, "Renomear…", CommandIconKind.Rename, () => RenameContent(path, chart));
+                Menu(node, "Renomear", CommandIconKind.Rename, () =>
+                {
+                    BeginInlineContentRename(node);
+                    return Task.CompletedTask;
+                });
                 Menu(
                     node,
                     "Remover gráfico",
@@ -1445,7 +1441,7 @@ public partial class MainWindow : Window
             Header = title,
             Icon = ContentMenuIcon(iconKind),
         };
-        if (iconKind == CommandIconKind.Rename && title == "Renomear…")
+        if (iconKind == CommandIconKind.Rename && title == "Renomear")
             m.InputGestureText = "F2";
         m.Click += async (_, e) =>
         {
@@ -1872,61 +1868,165 @@ public partial class MainWindow : Window
         return item;
     }
 
-    internal Task RenameContent(string path, JsonObject? chart = null)
+    private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
     {
-        var panel = Ui.Form();
-        var input = Ui.Input(Session.ContentName(path, chart));
-        System.Windows.Automation.AutomationProperties.SetAutomationId(input, "ContentName");
-        Ui.Field(panel, "Nome exibido neste projeto", input);
-        var error = Ui.Text("");
-        error.Foreground = System.Windows.Media.Brushes.Firebrick;
-        panel.Children.Add(error);
-        var dialog = Ui.Dialog("Renomear conteúdo", panel, 500, 255);
-        dialog.MinHeight = 230;
-        dialog.ResizeMode = ResizeMode.NoResize;
-        var buttons = new StackPanel
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
         {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-        };
-        var save = Ui.Button(
-            "Renomear",
-            () =>
+            var child = VisualTreeHelper.GetChild(parent, index);
+            if (child is T match) return match;
+            if (FindVisualChild<T>(child) is T descendant) return descendant;
+        }
+        return null;
+    }
+
+    internal async Task RenameContent(string path, JsonObject? chart = null)
+    {
+        var node = ContentsDescendants(ContentsTree).FirstOrDefault(candidate =>
+            chart == null
+                ? candidate.Tag is string itemPath && string.Equals(itemPath, path, StringComparison.OrdinalIgnoreCase)
+                : candidate.Tag is JsonObject itemChart
+                    && itemChart.S("path") == chart.S("path")
+                    && itemChart.S("sheet") == chart.S("sheet")
+                    && itemChart.S("title") == chart.S("title"));
+        if (node == null) throw new InvalidOperationException("O conteúdo não está visível na árvore do projeto.");
+        BeginInlineContentRename(node);
+        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+    }
+
+    private void BeginInlineContentRename(TreeViewItem node)
+    {
+        if (renamingContentNode != null || !CanRenameContentNode(node)) return;
+        node.IsSelected = true;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!node.IsLoaded) return;
+            var label = FindVisualChild<TextBlock>(node);
+            var editor = FindVisualChild<TextBox>(node);
+            if (label == null || editor == null) return;
+            string currentName = node.Tag switch
             {
-                try
-                {
-                    Session.RenameContent(path, input.Text, chart);
-                    if (ToolContent.Content is ChartView graphTool)
-                        graphTool.RefreshContentNames();
-                    if (ToolContent.Content is ProcessorView processorTool)
-                        processorTool.RefreshContentNames();
-                    string key = chart == null ? "table:" + path : ChartView.Identity(chart);
-                    if (documents.TryGetValue(key, out var doc))
-                        doc.Title =
-                            chart == null
-                                ? "Tabela · " + Session.ContentName(path)
-                                : Session.ContentName(path, chart);
-                    dialog.DialogResult = true;
-                }
-                catch (InvalidOperationException ex)
-                {
-                    error.Text = ex.Message;
-                }
-            }
-        );
-        save.IsDefault = true;
-        var cancel = Ui.Button("Cancelar", () => dialog.DialogResult = false);
-        cancel.IsCancel = true;
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Loaded += (_, _) =>
+                string path => Session.ContentName(path),
+                JsonObject chart => Session.ContentName(chart.S("path"), chart),
+                ContentGroupReference group => ContentGroups(group.Type).FirstOrDefault(item => item.S("id") == group.Id)?.S("name") ?? "",
+                _ => "",
+            };
+            if (currentName.Length == 0) return;
+            renamingContentNode = node;
+            renamingContentEditor = editor;
+            renamingContentLabel = label;
+            renamingContentTag = node.Tag;
+            renamingContentOriginal = currentName;
+            System.Windows.Automation.AutomationProperties.SetAutomationId(editor, "ContentName");
+            editor.Text = currentName;
+            editor.ToolTip = null;
+            editor.BorderBrush = System.Windows.Media.Brushes.SteelBlue;
+            label.Visibility = Visibility.Collapsed;
+            editor.Visibility = Visibility.Visible;
+            editor.TextChanged += InlineContentRenameTextChanged;
+            editor.LostKeyboardFocus += InlineContentRenameLostFocus;
+            editor.Focus();
+            editor.SelectAll();
+        }));
+    }
+
+    private bool CanRenameContentNode(TreeViewItem node) => node.Tag switch
+    {
+        string path => Session.Files.Contains(path, StringComparer.OrdinalIgnoreCase),
+        JsonObject chart => chart.S("path").Length > 0 && chart.S("title").Length > 0,
+        ContentGroupReference group => ContentGroups(group.Type).Any(item => item.S("id") == group.Id),
+        _ => false,
+    };
+
+    private void InlineContentRenameTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (sender is not TextBox editor) return;
+        editor.ToolTip = null;
+        editor.ClearValue(Control.BorderBrushProperty);
+        editor.SetValue(Control.BorderBrushProperty, new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(85, 149, 197)));
+    }
+
+    private void InlineContentRenameLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (!committingContentRename && ReferenceEquals(sender, renamingContentEditor))
+            CompleteInlineContentRename(commit: true);
+    }
+
+    internal void CompleteInlineContentRename(bool commit)
+    {
+        var node = renamingContentNode;
+        var editor = renamingContentEditor;
+        var label = renamingContentLabel;
+        var tag = renamingContentTag;
+        if (node == null || editor == null || label == null) return;
+        if (!commit)
         {
-            input.Focus();
-            input.SelectAll();
-        };
-        dialog.ShowDialog();
-        return Task.CompletedTask;
+            EndInlineContentRename(editor, label);
+            return;
+        }
+        if (committingContentRename) return;
+
+        string name = editor.Text.Trim();
+        committingContentRename = true;
+        try
+        {
+            if (name.Length == 0) throw new InvalidOperationException("Informe um nome para o conteúdo.");
+            if (name != renamingContentOriginal)
+            {
+                if (tag is ContentGroupReference groupReference)
+                {
+                    var group = ContentGroups(groupReference.Type).FirstOrDefault(item => item.S("id") == groupReference.Id)
+                        ?? throw new InvalidOperationException("O grupo não existe mais neste projeto.");
+                    if (ContentGroups(groupReference.Type).Any(item => item.S("id") != groupReference.Id
+                        && string.Equals(item.S("name"), name, StringComparison.CurrentCultureIgnoreCase)))
+                        throw new InvalidOperationException("Já existe um grupo com esse nome nesta categoria.");
+                    group["name"] = name;
+                    Session.Touch();
+                }
+                else if (tag is string path)
+                    Session.RenameContent(path, name);
+                else if (tag is JsonObject chart)
+                    Session.RenameContent(chart.S("path"), name, chart);
+            }
+
+            if (tag is string renamedPath)
+            {
+                if (ToolContent.Content is ChartView graphTool) graphTool.RefreshContentNames();
+                if (ToolContent.Content is ProcessorView processorTool) processorTool.RefreshContentNames();
+                if (documents.TryGetValue("table:" + renamedPath, out var doc))
+                    doc.Title = "Tabela · " + Session.ContentName(renamedPath);
+            }
+            else if (tag is JsonObject renamedChart && documents.TryGetValue(ChartView.Identity(renamedChart), out var chartDoc))
+                chartDoc.Title = Session.ContentName(renamedChart.S("path"), renamedChart);
+
+            EndInlineContentRename(editor, label);
+            RefreshTree();
+        }
+        catch (InvalidOperationException ex)
+        {
+            editor.ToolTip = ex.Message;
+            editor.BorderBrush = System.Windows.Media.Brushes.Firebrick;
+            StatusText.Text = ex.Message;
+            editor.Focus();
+            editor.SelectAll();
+        }
+        finally
+        {
+            committingContentRename = false;
+        }
+    }
+
+    private void EndInlineContentRename(TextBox editor, TextBlock label)
+    {
+        editor.LostKeyboardFocus -= InlineContentRenameLostFocus;
+        editor.TextChanged -= InlineContentRenameTextChanged;
+        editor.Visibility = Visibility.Collapsed;
+        label.Visibility = Visibility.Visible;
+        editor.ToolTip = null;
+        renamingContentNode = null;
+        renamingContentEditor = null;
+        renamingContentLabel = null;
+        renamingContentTag = null;
+        renamingContentOriginal = "";
     }
 
     private void CloseDocuments()
@@ -2462,7 +2562,7 @@ public partial class MainWindow : Window
                         "Clip" => "Recorte pontos, polígonos ou rasters usando polígonos de um shapefile.",
                         "Mosaicar GeoTIFFs" => "Combine rasters GeoTIFF alinhados, trate sobreposições e gere mosaicos em lote por sufixo.",
                         "Definir EPSG de GeoTIFF" => "Gere cópias dos GeoTIFFs com um EPSG atribuído, mantendo os arquivos originais.",
-                        "Pré-processamento LiDAR" => "Execute as etapas de processamento LAStools em lotes de projetos com arquivos LAZ.",
+                        "Pré-processamento LiDAR" => "Execute as etapas de processamento LAStools em lotes de projetos com arquivos LAS ou LAZ.",
                         "Detecção de árvores individuais (ITS)" => "Detecte ápices em LAS/LAZ normalizados usando superfície P85, blocos com buffer e supressão de duplicatas.",
                         "Desvio padrão da elevação" => "Agregue pontos XYZ por célula e calcule o desvio padrão amostral da elevação. Aceita arquivos de texto e LAS sem compressão.",
                         "Média cúbica da elevação" => "Agregue pontos XYZ por célula e calcule a raiz cúbica da média dos cubos das elevações. Aceita arquivos de texto e LAS sem compressão.",
@@ -3078,6 +3178,21 @@ public partial class MainWindow : Window
 
     private async void ContentsKeyDown(object sender, KeyEventArgs e)
     {
+        if (renamingContentEditor != null && ReferenceEquals(Keyboard.FocusedElement, renamingContentEditor))
+        {
+            if (e.Key is Key.Enter or Key.Return)
+            {
+                e.Handled = true;
+                CompleteInlineContentRename(commit: true);
+                return;
+            }
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                CompleteInlineContentRename(commit: false);
+                return;
+            }
+        }
         if (e.Key == Key.Delete && selectedContentPaths.Count > 0)
         {
             e.Handled = true;
@@ -3085,13 +3200,10 @@ public partial class MainWindow : Window
             await Execute(() => RemoveContentFiles(selectedPath));
             return;
         }
-        if (e.Key != Key.F2 || ContentsTree.SelectedItem is not TreeViewItem selected)
+        if (e.Key != Key.F2 || ContentsTree.SelectedItem is not TreeViewItem selected || !CanRenameContentNode(selected))
             return;
         e.Handled = true;
-        if (selected.Tag is string path)
-            await Execute(() => RenameContent(path));
-        else if (selected.Tag is JsonObject chart)
-            await Execute(() => RenameContent(chart.S("path"), chart));
+        BeginInlineContentRename(selected);
     }
 
     private async void OnDrop(object s, DragEventArgs e)

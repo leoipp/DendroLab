@@ -28,9 +28,13 @@ internal static class LidarPipelineRunner
             log.Report($"\n══ Projeto: {project} ══");
             string work = Path.Combine(root, project), source = Path.Combine(work, options.InputSubfolder);
             Directory.CreateDirectory(work);
-            string originalPattern = Path.Combine(source, "*.laz");
-            if (!Directory.Exists(source) || !Directory.EnumerateFiles(source, "*.laz", SearchOption.TopDirectoryOnly).Any())
-            { log.Report($"ERRO: não encontrei arquivos .laz em {source}; projeto ignorado."); allOk = false; continue; }
+            string[] originalPatterns = new[] { "*.las", "*.laz" }
+                .Where(pattern => Directory.Exists(source) && Directory.EnumerateFiles(source, pattern, SearchOption.TopDirectoryOnly).Any())
+                .Select(pattern => Path.Combine(source, pattern))
+                .ToArray();
+            if (originalPatterns.Length == 0)
+            { log.Report($"ERRO: não encontrei arquivos .las ou .laz em {source}; projeto ignorado."); allOk = false; continue; }
+            string originalPattern = string.Join(';', originalPatterns);
 
             string info = Path.Combine(work, "00info"), tiles = Path.Combine(work, "01tiles"), clean = Path.Combine(work, "02clean"), ground = Path.Combine(work, "03gnd"), dtm = Path.Combine(work, "04dtm");
             string thin = Path.Combine(work, "05thin"), norm = Path.Combine(work, "06norm"), chm = Path.Combine(work, "07chm"), dsm = Path.Combine(work, "08dsm"), metrics = Path.Combine(work, "09metrics");
@@ -203,7 +207,7 @@ internal static class LidarPipelineRunner
         if (string.IsNullOrWhiteSpace(o.LastoolsPath) || !Directory.Exists(o.LastoolsPath)) throw new InvalidOperationException("Configure uma pasta LAStools válida em Configurações → Ferramentas LiDAR.");
         foreach (string exe in RequiredExecutables) if (!File.Exists(Path.Combine(o.LastoolsPath, exe))) throw new FileNotFoundException($"Executável necessário do LAStools não encontrado: {exe}", Path.Combine(o.LastoolsPath, exe));
         if (!Directory.Exists(o.WorkBase)) throw new DirectoryNotFoundException("Selecione uma pasta-base existente.");
-        if (string.IsNullOrWhiteSpace(o.InputSubfolder) || Path.IsPathRooted(o.InputSubfolder)) throw new InvalidOperationException("A subpasta dos LAZ deve ser um caminho relativo dentro de cada projeto.");
+        if (string.IsNullOrWhiteSpace(o.InputSubfolder) || Path.IsPathRooted(o.InputSubfolder)) throw new InvalidOperationException("A subpasta dos LAS/LAZ deve ser um caminho relativo dentro de cada projeto.");
         if (o.Projects.Length == 0) throw new InvalidOperationException("Selecione pelo menos um projeto.");
         if (o.Buffer < 0 || o.NoiseStep < 1 || o.IsolatedNeighbors < 1 || o.DtmResolution < 1 || o.GridResolution < 1 || !(o.TargetDensity > 0) || !double.IsFinite(o.TargetDensity)) throw new InvalidOperationException("Revise buffer, resoluções, vizinhos e densidade; os valores precisam ser válidos e positivos.");
         if (o.GenerateCubicMean && (o.CubicMean.Format is LidarRasterFormat.GeoTiff or LidarRasterFormat.Both) && o.CubicMean.Epsg < 0) throw new InvalidOperationException("EPSG de média cúbica deve ser zero (sem CRS) ou positivo.");

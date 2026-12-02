@@ -56,6 +56,9 @@
       />
       <TextBlock x:Name="ContentLabel" Grid.Column="2" Grid.Row="0" Text="{Binding}" Foreground="#304A60"
                  VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      <TextBox x:Name="ContentNameEditor" Grid.Column="2" Grid.Row="0" Visibility="Collapsed"
+               MinWidth="90" Padding="3,1" VerticalContentAlignment="Center"
+               BorderBrush="#5595C5" BorderThickness="1" Background="White" />
       <ContentControl x:Name="RasterLegend" Grid.Column="2" Grid.Row="1"
                       Content="{Binding Path=(local:ShellVisuals.RasterLegend), RelativeSource={RelativeSource AncestorType=TreeViewItem}}"
                       ContentTemplate="{StaticResource RasterLegendTemplate}" Visibility="Collapsed" />

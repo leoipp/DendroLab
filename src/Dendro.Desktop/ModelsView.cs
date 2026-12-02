@@ -187,9 +187,9 @@ internal sealed class ModelsView : DockPanel
                 )
             ]);
             if (growth) values.Add(FixedInputReferenceSummary(r));
+            else values.Add(r.S("tipo_volume", "VTCC"));
             values.Add(rowIndex);
-            var added = t.Rows.Add(values.ToArray());
-            if (!growth) added["Tipo de volume"] = r.S("tipo_volume", "VTCC");
+            t.Rows.Add(values.ToArray());
         }
         if (!growth) t.Columns["Tipo de volume"]!.SetOrdinal(1);
         grid.ItemsSource = t.DefaultView;
