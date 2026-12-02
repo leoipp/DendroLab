@@ -37,9 +37,7 @@ jobs:
         run: |
           choco install innosetup -y --no-progress
 
-          if ($LASTEXITCODE -ne 0) {
-            throw "Falha ao instalar Inno Setup."
-          }
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar Inno Setup." }
 
       # 4. Preparar ambiente NuGet
       - name: Configure NuGet
@@ -48,8 +46,7 @@ jobs:
 
           # Criar fallback existente para package.ps1
           $fallback = Join-Path $env:RUNNER_TEMP 'nuget-fallback'
-          New-Item -ItemType Directory `
-            -Force -Path $fallback | Out-Null
+          New-Item -ItemType Directory -Force -Path $fallback | Out-Null
 
           # O package.ps1 usa NUGET_PACKAGES
           # como origem de fallback.
@@ -70,9 +67,7 @@ jobs:
 
           $configPath = Join-Path $env:GITHUB_WORKSPACE 'NuGet.Config'
 
-          Set-Content -Path $configPath `
-            -Value $config `
-            -Encoding utf8
+          Set-Content -Path $configPath -Value $config -Encoding utf8
 
           # Persistir variaveis para proximas etapas
           "NUGET_PACKAGES=$fallback" >> $env:GITHUB_ENV
@@ -84,13 +79,17 @@ jobs:
       # 5. Validar ambiente
       - name: Validate build environment
         run: |
-          $ErrorActionPreference = 'Stop'
-          Write-Host '=== .NET SDK ==='
           dotnet --list-sdks
-          if ($LASTEXITCODE -ne 0) { throw 'Falha ao listar SDKs.' }
-          Write-Host '=== NuGet Sources ==='
+          if ($LASTEXITCODE -ne 0) { throw "SDK check failed." }
           dotnet nuget list source
-          if ($LASTEXITCODE -ne 0) { throw 'Falha ao listar fontes NuGet.' }
-          Write-Host '=== Inno Setup ==='
+          if ($LASTEXITCODE -ne 0) { throw "NuGet check failed." }
           $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path -LiteralPath $iscc)) {
+          Get-Item -LiteralPath $iscc -ErrorAction Stop
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "INNO_COMPILER=$iscc" -Encoding utf8
+
+      # 6. Restaurar dependencias
+      - name: Restore NuGet packages
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          dotnet restore DENDRO.slnx --source https://api.nuget.org/v3/index.json --packages .build/nuget-packages --verbosity minimal
