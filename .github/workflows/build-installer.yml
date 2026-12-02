@@ -1,11 +1,8 @@
-name: Build DendroLab Windows
+name: Build DendroLab Windows v1.6.7 - Empacotamento
 
 on:
   workflow_dispatch:
 
-  push:
-    branches:
-      - main
 
 permissions:
   contents: read
@@ -20,7 +17,7 @@ jobs:
         shell: pwsh
 
     env:
-      APP_VERSION: '1.6.4'
+      APP_VERSION: '1.6.7'
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_NOLOGO: 'true'
 
@@ -94,3 +91,6 @@ jobs:
           dotnet nuget list source
 
           Write-Host "=== Inno Setup ==="
+
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
