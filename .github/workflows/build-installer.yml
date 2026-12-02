@@ -1,4 +1,4 @@
-name: Build DendroLab Windows v1.6.7 - Empacotamento
+name: Build DendroLab Windows v1.6.7 - EXE e ZIP
 
 on:
   workflow_dispatch:
@@ -84,13 +84,13 @@ jobs:
       # 5. Validar ambiente
       - name: Validate build environment
         run: |
-          Write-Host "=== .NET SDK ==="
+          $ErrorActionPreference = 'Stop'
+          Write-Host '=== .NET SDK ==='
           dotnet --list-sdks
-
-          Write-Host "=== NuGet Sources ==="
+          if ($LASTEXITCODE -ne 0) { throw 'Falha ao listar SDKs.' }
+          Write-Host '=== NuGet Sources ==='
           dotnet nuget list source
-
-          Write-Host "=== Inno Setup ==="
-
-          $candidates = @(
-            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Falha ao listar fontes NuGet.' }
+          Write-Host '=== Inno Setup ==='
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) {
