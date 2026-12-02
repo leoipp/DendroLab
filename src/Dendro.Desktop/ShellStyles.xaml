@@ -99,10 +99,62 @@
       <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#21669D" />
       <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="White" />
     </Style.Resources>
-    <Setter Property="Padding" Value="4,2" />
-    <Setter Property="Margin" Value="0,2,0,2" />
+    <Setter Property="Padding" Value="2,1" />
+    <Setter Property="Margin" Value="0,0,0,1" />
     <Setter Property="Foreground" Value="#304A60" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="TreeViewItem">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="14" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <ToggleButton x:Name="Expander" Grid.Column="0" Grid.Row="0" Width="12" Height="16"
+                          Margin="0" Padding="0" Focusable="False" Background="Transparent"
+                          BorderThickness="0" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                          Visibility="Hidden">
+              <ToggleButton.Template>
+                <ControlTemplate TargetType="ToggleButton">
+                  <Grid Background="Transparent">
+                    <Path x:Name="Chevron" Data="M 2,1 L 6,5 L 2,9" Stroke="#74899C"
+                          StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Grid>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsChecked" Value="True">
+                      <Setter TargetName="Chevron" Property="Data" Value="M 1,2 L 5,6 L 9,2" />
+                    </Trigger>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter TargetName="Chevron" Property="Stroke" Value="#21669D" />
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </ToggleButton.Template>
+            </ToggleButton>
+            <ContentPresenter x:Name="PART_Header" Grid.Column="1" Grid.Row="0"
+                              ContentSource="Header" Margin="{TemplateBinding Padding}"
+                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="Center" />
+            <ItemsPresenter x:Name="ItemsHost" Grid.Column="1" Grid.Row="1"
+                            Margin="0,1,0,0" Visibility="Collapsed" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="HasItems" Value="True">
+              <Setter TargetName="Expander" Property="Visibility" Value="Visible" />
+            </Trigger>
+            <Trigger Property="IsExpanded" Value="True">
+              <Setter TargetName="ItemsHost" Property="Visibility" Value="Visible" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
   <Style TargetType="ContextMenu">
     <Setter Property="Background" Value="White" />
