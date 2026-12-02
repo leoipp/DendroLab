@@ -1,4 +1,4 @@
-name: Build DendroLab Windows v1.6.7 - EXE e ZIP
+name: DendroLab 1.6.7 - Build e Publicacao (v2)
 
 on:
   workflow_dispatch:
