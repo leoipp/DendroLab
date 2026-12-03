@@ -1,5 +1,5 @@
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')][string]$Version='1.6.9',
+    [ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')][string]$Version='1.6.10',
     [ValidateSet('Zip','Installer','Both')][string]$Format='Both',
     [string]$InnoCompiler
 )

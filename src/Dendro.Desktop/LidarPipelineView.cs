@@ -25,6 +25,12 @@ internal sealed class LidarPipelineView : DockPanel
     private readonly TextBox mosaicSuffixes = Ui.Input("");
     private readonly TextBox mosaicEpsg = Ui.Input("0");
     private readonly ComboBox mosaicMethod = new() { MinWidth = 220, ItemsSource = new[] { "first — primeiro válido", "last — último válido", "max — maior valor", "min — menor valor", "mean — média nas sobreposições" }, SelectedIndex = 0 };
+    private readonly CheckBox treeEnabled = new() { Content = "Detectar árvores individuais após normalizar as nuvens" };
+    private readonly StackPanel treeSettings = new() { Visibility = Visibility.Collapsed };
+    private readonly TextBox treeEpsg = Ui.Input("31983"), treeGrid = Ui.Input("0,25"), treeMinimumHeight = Ui.Input("9"), treeNmsDistance = Ui.Input("2,25"), treeBlockSize = Ui.Input("100");
+    private readonly TextBox treeBlockBuffer = Ui.Input("8");
+    private readonly ComboBox treeAlgorithm = new() { MinWidth = 260, ItemsSource = new[] { "P85 + NMS", "Janela variável (Popescu & Wynne)", "Picos 3D + espaçamento" }, SelectedIndex = 0 };
+    private readonly CheckBox cleanupEnabled = new() { Content = "Ao terminar cada projeto, remover intermediários e manter os GeoTIFFs e, se gerado, o shapefile de árvores" };
     private readonly Button run = Ui.Button("Executar", () => { }, Ui.ActionEmphasis.Primary);
     private readonly Button cancel = Ui.Button("Cancelar", () => { });
     private ScrollViewer? formScroller;
@@ -80,6 +86,22 @@ internal sealed class LidarPipelineView : DockPanel
         mosaicEnabled.Unchecked += (_, _) => mosaicSettings.Visibility = Visibility.Collapsed;
         form.Children.Add(mosaicEnabled); form.Children.Add(mosaicSettings);
 
+        Ui.Section(form, "Árvores individuais e limpeza do projeto");
+        treeEnabled.Checked += (_, _) => treeSettings.Visibility = Visibility.Visible;
+        treeEnabled.Unchecked += (_, _) => treeSettings.Visibility = Visibility.Collapsed;
+        form.Children.Add(treeEnabled);
+        Ui.Field(treeSettings, "Algoritmo", treeAlgorithm);
+        Ui.Field(treeSettings, "EPSG das coordenadas de saída", treeEpsg);
+        Ui.Field(treeSettings, "Tamanho da grade P85 (m)", treeGrid);
+        Ui.Field(treeSettings, "Altura mínima da árvore (m)", treeMinimumHeight);
+        Ui.Field(treeSettings, "Distância mínima entre árvores (m)", treeNmsDistance);
+        Ui.Field(treeSettings, "Tamanho do bloco ITS (m)", treeBlockSize);
+        Ui.Field(treeSettings, "Buffer dos blocos ITS (m)", treeBlockBuffer);
+        Ui.AddHelp(treeSettings, "A detecção usa as nuvens normalizadas de 06norm e roda dentro do pipeline. O shapefile final fica em 10trees. O buffer deve ser ≥ 8 m para o algoritmo de janela variável; para P85 + NMS, use pelo menos a distância NMS + 0,45 m.");
+        form.Children.Add(treeSettings);
+        form.Children.Add(cleanupEnabled);
+        Ui.AddHelp(form, "A limpeza atua apenas nas pastas geradas pelo pipeline (00info a 10trees). Mantém as nuvens originais na subpasta de entrada, todos os .tif/.tiff das pastas do pipeline e os componentes do shapefile de árvores se a detecção estiver habilitada. Remove arquivos temporários, LAZ intermediários, ASCII, TXT, CSV e GeoJSON gerados nessas pastas.");
+
         formScroller = (ScrollViewer)Ui.Scroll(form);
         var footer = Ui.IconActionFooter(run, cancel);
         DockPanel.SetDock(footer, Dock.Bottom);
@@ -122,6 +144,16 @@ internal sealed class LidarPipelineView : DockPanel
             var log = new Progress<string>(owner.Log);
             var pct = new Progress<int>(value => progress.Report(new TableProgress(value, "Pré-processamento LiDAR…")));
             bool success = await LidarPipelineRunner.RunAsync(options, log, pct, owner.OperationCancellation);
+            if (options.DetectTrees && owner.Session.IsOpen)
+            {
+                foreach (string project in options.Projects)
+                {
+                    string shapefile = Path.Combine(options.WorkBase, project, "10trees", "ARVORES_LIDAR_ITS.shp");
+                    if (!File.Exists(shapefile)) continue;
+                    try { await owner.RegisterVectorOutput(shapefile, shapefile); }
+                    catch (Exception ex) { owner.Log($"Árvores detectadas, mas não foi possível adicionar {shapefile} ao mapa: {ex.Message}"); }
+                }
+            }
             owner.Log(success ? "Pipeline LiDAR concluído." : "Pipeline LiDAR finalizado com falhas; confira o histórico.");
         }
         finally
@@ -156,12 +188,27 @@ internal sealed class LidarPipelineView : DockPanel
             .Select(value => value.TrimStart('_')).Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (selectedSuffixes.Any(value => value.Any(ch => ch is '/' or '\\' or '*' or '?' or ':' or '"' or '<' or '>' or '|')))
             throw new InvalidOperationException("Os sufixos podem conter apenas texto do nome do arquivo, sem curingas ou separadores de pasta.");
+        LidarTreeDetectionOptions treeOptions = treeEnabled.IsChecked == true
+            ? new LidarTreeDetectionOptions("", "", ReadInt(treeEpsg, "EPSG das árvores"), false,
+                GridSize: ReadDouble(treeGrid, "Tamanho da grade ITS", 0),
+                NmsDistance: ReadDouble(treeNmsDistance, "Distância mínima entre árvores", 0),
+                MinimumHeight: ReadDouble(treeMinimumHeight, "Altura mínima da árvore", 0, true),
+                BlockSize: ReadDouble(treeBlockSize, "Tamanho do bloco ITS", 0),
+                BlockBuffer: ReadDouble(treeBlockBuffer, "Buffer dos blocos ITS", 0, true),
+                Algorithm: treeAlgorithm.SelectedIndex switch
+                {
+                    1 => LidarTreeAlgorithm.VariableWindowLocalMax,
+                    2 => LidarTreeAlgorithm.PointCloudSpacing,
+                    _ => LidarTreeAlgorithm.PercentileSurfaceNms,
+                })
+            : new LidarTreeDetectionOptions("", "", 0, false);
         return new(LidarToolPreferences.Current.S("lastools_path"), workBase.Text.Trim(), inputSubfolder.Text.Trim(), selected,
             ReadInt(buffer, "Buffer", 0), ReadInt(noiseStep, "Passo do filtro", 1), ReadInt(isolated, "Mínimo de vizinhos", 1), ReadInt(dtmResolution, "Resolução do DTM", 1),
             ReadDouble(density, "Densidade alvo", 0), ReadInt(gridResolution, "Resolução das métricas", 1),
             cubicEnabled.IsChecked == true, Metric(cubicCell, cubicEpsg, cubicFormat, cubicMin, cubicSuffix, 1),
             stdEnabled.IsChecked == true, Metric(stdCell, stdEpsg, stdFormat, stdMin, stdSuffix, 2), convertTiff.IsChecked == true, epsg,
-            mosaicEnabled.IsChecked == true, selectedSuffixes, (RasterMosaicMethod)Math.Clamp(mosaicMethod.SelectedIndex, 0, 4), mosaicEpsgValue);
+            mosaicEnabled.IsChecked == true, selectedSuffixes, (RasterMosaicMethod)Math.Clamp(mosaicMethod.SelectedIndex, 0, 4), mosaicEpsgValue,
+            treeEnabled.IsChecked == true, treeOptions, cleanupEnabled.IsChecked == true);
     }
 
     private static ComboBox FormatCombo() => new() { MinWidth = 180, ItemsSource = new[] { "GeoTIFF", "ASCII (.asc)", "GeoTIFF + ASCII" }, SelectedIndex = 0 };

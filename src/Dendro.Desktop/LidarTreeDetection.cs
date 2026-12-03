@@ -383,7 +383,7 @@ internal static class LidarTreeDetection
     { LidarTreeAlgorithm.VariableWindowLocalMax => "VAR_WINDOW_POPESCU_WYNNE", LidarTreeAlgorithm.PointCloudSpacing => "POINT_SPACING_LI_INSPIRED", _ => "P85_NMS" };
     private static bool TryDouble(string value, out double number) => double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out number) && double.IsFinite(number);
     private static string F(double value) => value.ToString("0.########", CultureInfo.InvariantCulture);
-    private static void Validate(LidarTreeDetectionOptions o)
+    internal static void Validate(LidarTreeDetectionOptions o)
     {
         if (!Directory.Exists(o.InputFolder)) throw new DirectoryNotFoundException("Selecione uma pasta de entrada existente.");
         if (string.IsNullOrWhiteSpace(o.OutputFolder)) throw new InvalidOperationException("Selecione uma pasta de saída.");
