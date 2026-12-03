@@ -29,13 +29,21 @@ internal static class LidarPipelineRunner
             log.Report($"\n══ Projeto: {project} ══");
             string work = Path.Combine(root, project), source = Path.Combine(work, options.InputSubfolder);
             Directory.CreateDirectory(work);
-            string[] originalPatterns = new[] { "*.las", "*.laz" }
-                .Where(pattern => Directory.Exists(source) && Directory.EnumerateFiles(source, pattern, SearchOption.TopDirectoryOnly).Any())
-                .Select(pattern => Path.Combine(source, pattern))
-                .ToArray();
-            if (originalPatterns.Length == 0)
+            string[] originalFiles = Directory.Exists(source)
+                ? Directory.EnumerateFiles(source, "*.*", SearchOption.TopDirectoryOnly)
+                    .Where(path => Path.GetExtension(path).Equals(".las", StringComparison.OrdinalIgnoreCase)
+                        || Path.GetExtension(path).Equals(".laz", StringComparison.OrdinalIgnoreCase))
+                    .GroupBy(path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase)
+                    .Select(group => group.OrderByDescending(path => Path.GetExtension(path).Equals(".laz", StringComparison.OrdinalIgnoreCase))
+                        .ThenBy(path => path, StringComparer.OrdinalIgnoreCase).First())
+                    .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+                    .ToArray()
+                : [];
+            if (originalFiles.Length == 0)
             { log.Report($"ERRO: não encontrei arquivos .las ou .laz em {source}; projeto ignorado."); allOk = false; continue; }
-            string originalPattern = string.Join(';', originalPatterns);
+            int duplicateFormats = Directory.EnumerateFiles(source, "*.*", SearchOption.TopDirectoryOnly)
+                .Count(path => Path.GetExtension(path).Equals(".las", StringComparison.OrdinalIgnoreCase)
+                    || Path.GetExtension(path).Equals(".laz", StringComparison.OrdinalIgnoreCase)) - originalFiles.Length;
 
             string info = Path.Combine(work, "00info"), tiles = Path.Combine(work, "01tiles"), clean = Path.Combine(work, "02clean"), ground = Path.Combine(work, "03gnd"), dtm = Path.Combine(work, "04dtm");
             string thin = Path.Combine(work, "05thin"), norm = Path.Combine(work, "06norm"), chm = Path.Combine(work, "07chm"), dsm = Path.Combine(work, "08dsm"), metrics = Path.Combine(work, "09metrics");
@@ -44,10 +52,13 @@ internal static class LidarPipelineRunner
             string N(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
             string c = cores.ToString(CultureInfo.InvariantCulture);
             string step = N(Math.Round(Math.Sqrt(1d / options.TargetDensity), 2));
+            string inputList = Path.Combine(info, "input_files.txt");
+            File.WriteAllLines(inputList, originalFiles, new System.Text.UTF8Encoding(false));
+            log.Report($"Entradas: {originalFiles.Length:N0} arquivos LAS/LAZ únicos.{(duplicateFormats > 0 ? $" {duplicateFormats:N0} pares com mesmo nome foram deduplicados, priorizando LAZ." : "")}");
             var stages = new (string Label, string Exe, string[] Args)[]
             {
-                ("1/9 · Catálogo", "lasinfo64.exe", ["-cpu64", "-i", originalPattern, "-merged", "-o", Path.Combine(info, "catalog.txt"), "-cd", "-histo", "gps_time", "20"]),
-                ("2/9 · Divisão em tiles", "lastile64.exe", ["-i", originalPattern, "-tile_size", "1000", "-buffer", N(options.Buffer), "-o", Path.Combine(tiles, "tile.laz")]),
+                ("1/9 · Catálogo", "lasinfo64.exe", ["-cpu64", "-lof", inputList, "-merged", "-o", Path.Combine(info, "catalog.txt"), "-cd", "-histo", "gps_time", "20"]),
+                ("2/9 · Divisão em tiles", "lastile64.exe", ["-lof", inputList, "-tile_size", "1000", "-buffer", N(options.Buffer), "-o", Path.Combine(tiles, "tile.laz")]),
                 ("3/9 · Remoção de ruído", "lasnoise64.exe", ["-i", Wildcard(tiles), "-odir", clean, "-odix", "_denoised", "-olaz", "-step", N(options.NoiseStep), "-isolated", N(options.IsolatedNeighbors), "-remove_noise", "-cores", c]),
                 ("4/9 · Classificação do terreno", "lasground_new64.exe", ["-i", Wildcard(clean), "-odir", ground, "-odix", "_gnd", "-olaz", "-nature", "-spike", "0.5", "-spike_down", "2.5", "-cores", c]),
                 ("4/9 · Modelo digital do terreno", "las2dem64.exe", ["-i", Wildcard(ground), "-odir", dtm, "-oasc", "-keep_class", "2", "-use_tile_bb", "-step", N(options.DtmResolution), "-cores", c]),

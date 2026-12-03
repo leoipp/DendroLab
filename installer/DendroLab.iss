@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "1.6.10"
+  #define AppVersion "1.6.11"
 #endif
 #ifndef PayloadDir
   #error Informe /DPayloadDir com a publicação self-contained.
