@@ -65,7 +65,7 @@ internal sealed class BiologicalAssetView : ToolFormView
         form.Children.Add(fallbackActions);
         Ui.Section(form,"Projeção e IMA");
         Ui.Field(form,"Coluna com o ID da curva de crescimento e produção na base",curveId);
-        Ui.AddHelp(form,"Selecione, na base que receberá os resultados, a coluna que contém o ID cadastrado em Crescimento e produção. O valor de cada linha será usado para localizar a curva vigente com esse mesmo ID e projetar o volume dessa unidade.");
+        Ui.AddHelp(form,"Selecione, na base que receberá os resultados, a coluna que contém o ID cadastrado em Crescimento e produção. O valor de cada linha será usado para localizar a curva vigente com esse mesmo ID e projetar o volume dessa unidade. Curvas com entradas além da idade, como IS, usam o valor fixo salvo no ajuste ou sua referência registrada (média geral, intervalo ou valor personalizado).");
         Ui.Field(form,"Data de plantio na base que receberá os resultados",plantingDate);
         Ui.Field(form,"Projetar até o ano",throughYear);
         form.Children.Add(useModelWhenMissing);
@@ -199,12 +199,14 @@ internal sealed class BiologicalAssetView : ToolFormView
             if(age==null)throw new InvalidOperationException($"A curva {model.S("codigo")} precisa ter exatamente uma entrada de idade (t).");
             var fixedInputs=new Dictionary<string,double>(StringComparer.Ordinal);
             var savedFixed=model["fixed_inputs"] as JsonObject;
+            var savedReferences=model["fixed_input_references"] as JsonObject;
             foreach(var input in inputs.Where(i=>i.S("simbolo")!="t"))
             {
                 string symbol=input.S("simbolo");
-                if(savedFixed?[symbol] is null||!double.IsFinite(savedFixed.N(symbol)))
-                    throw new InvalidOperationException($"A curva {model.S("codigo")} usa a entrada {symbol}; a projeção de ativo biológico requer curvas em função apenas da idade.");
-                fixedInputs[symbol]=savedFixed.N(symbol);
+                if(!TrySavedValue(savedFixed,symbol,out double value)
+                    && !TrySavedReference(savedReferences,symbol,out value))
+                    throw new InvalidOperationException($"A curva {model.S("codigo")} usa a entrada não etária {symbol} ({input.S("coluna")}), mas não tem valor fixo nem referência salva. Para projetar no ativo biológico, salve essa entrada como referência no ajuste.");
+                fixedInputs[symbol]=value;
             }
             string unit=age.S("coluna") switch{"idade_anos"=>"anos","idade_meses"=>"meses",_=>age.S("unidade",model.S("unidade_idade","meses"))};
             if(unit is not("anos" or "meses"))throw new InvalidOperationException($"Unidade de idade inválida na curva {model.S("codigo")}.");
@@ -212,5 +214,23 @@ internal sealed class BiologicalAssetView : ToolFormView
             result.Add(new(model.S("codigo"),ModelDefinition.FormulaText(model,true),coefficients,unit,age.N("fator",1),fixedInputs));
         }
         return result.ToArray();
+
+        static bool TrySavedValue(JsonObject? values,string symbol,out double value)
+        {
+            value=double.NaN;
+            if(values is null)return false;
+            var pair=values.FirstOrDefault(item=>string.Equals(item.Key,symbol,StringComparison.OrdinalIgnoreCase));
+            return pair.Value is not null&&double.TryParse(pair.Value.ToString(),NumberStyles.Float,CultureInfo.InvariantCulture,out value)&&double.IsFinite(value);
+        }
+
+        static bool TrySavedReference(JsonObject? references,string symbol,out double value)
+        {
+            value=double.NaN;
+            if(references is null)return false;
+            var pair=references.FirstOrDefault(item=>string.Equals(item.Key,symbol,StringComparison.OrdinalIgnoreCase));
+            return pair.Value is JsonObject reference
+                &&double.TryParse(reference["value"]?.ToString(),NumberStyles.Float,CultureInfo.InvariantCulture,out value)
+                &&double.IsFinite(value);
+        }
     }
 }
