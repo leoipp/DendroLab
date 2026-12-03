@@ -312,6 +312,7 @@ internal sealed class ModelsView : DockPanel
             Ui.Text(growth ? "Entradas e agregação por parcela" : "Entradas por árvore")
         );
         form.Children.Add(bindings);
+        var siteIndexInputs = new Dictionary<string, TextBox>(StringComparer.Ordinal);
         if (growth)
         {
             string summary = FixedInputReferenceSummary(row);
@@ -320,6 +321,26 @@ internal sealed class ModelsView : DockPanel
                 Ui.Section(form, "Referência das entradas fixas salvas no ajuste");
                 Ui.Field(form, "X2 / IS", Ui.Text(summary, 12));
                 Ui.AddHelp(form, "Esta referência é mantida fixa ao comparar ou projetar a curva. Modelos antigos podem não ter o critério de origem registrado.");
+            }
+            var siteIndexPredictors = inputs.OfType<JsonObject>()
+                .Where(input => input.S("simbolo") != "t" && input.S("coluna").Equals("IS", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (siteIndexPredictors.Length > 0)
+            {
+                Ui.Section(form, "IS de referência para projeção");
+                Ui.AddHelp(form, "Informe o IS fixo que esta equação usará no Ativo biológico. Ele vale para todas as unidades que usam este ID. Para calcular a média geral ou a média de um intervalo do ajuste, cadastre a curva pela janela do ajuste salvo; aqui é possível preencher ou corrigir o valor de referência manualmente.");
+                var savedValues = row["fixed_inputs"] as JsonObject;
+                var savedReferences = row["fixed_input_references"] as JsonObject;
+                foreach (var predictor in siteIndexPredictors)
+                {
+                    string symbol = predictor.S("simbolo");
+                    string currentValue = savedValues?[symbol]?.ToString()
+                        ?? savedReferences?[symbol]?["value"]?.ToString()
+                        ?? "";
+                    var reference = Ui.Input(currentValue);
+                    siteIndexInputs.Add(symbol, reference);
+                    Ui.Field(form, $"IS fixo ({symbol})", reference);
+                }
             }
         }
         var customId = Ui.Input(row.S("modelo", "personalizado"));
@@ -405,6 +426,32 @@ internal sealed class ModelsView : DockPanel
                             ["unit"] = "meses",
                             ["inputs"] = request["inputs"]!.DeepClone(),
                         };
+                    if (siteIndexInputs.Count > 0)
+                    {
+                        var fixedValues = row["fixed_inputs"] is JsonObject oldValues
+                            ? (JsonObject)oldValues.DeepClone() : new JsonObject();
+                        var references = row["fixed_input_references"] is JsonObject oldReferences
+                            ? (JsonObject)oldReferences.DeepClone() : new JsonObject();
+                        foreach (var (symbol, input) in siteIndexInputs)
+                        {
+                            if (!double.TryParse(input.Text, System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.CurrentCulture, out double value) || !double.IsFinite(value))
+                                throw new InvalidOperationException($"Informe um valor de IS numérico e finito para {symbol}.");
+                            double previousValue = Dendro.Core.JsonExtensions.Number(fixedValues[symbol], double.NaN);
+                            fixedValues[symbol] = value;
+                            if (!double.IsFinite(previousValue) || previousValue != value || references[symbol] is null)
+                                references[symbol] = new JsonObject
+                                {
+                                    ["metadata_version"] = 1,
+                                    ["column"] = "IS",
+                                    ["method"] = "custom",
+                                    ["value"] = value,
+                                    ["count"] = 0,
+                                };
+                        }
+                        request["fixed_inputs"] = fixedValues;
+                        request["fixed_input_references"] = references;
+                    }
                 }
                 await session.Mutate(request);
                 Refresh();

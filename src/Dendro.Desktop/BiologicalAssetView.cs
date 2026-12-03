@@ -205,7 +205,7 @@ internal sealed class BiologicalAssetView : ToolFormView
                 string symbol=input.S("simbolo");
                 if(!TrySavedValue(savedFixed,symbol,out double value)
                     && !TrySavedReference(savedReferences,symbol,out value))
-                    throw new InvalidOperationException($"A curva {model.S("codigo")} usa a entrada não etária {symbol} ({input.S("coluna")}), mas não tem valor fixo nem referência salva. Para projetar no ativo biológico, salve essa entrada como referência no ajuste.");
+                    throw new InvalidOperationException($"A curva {model.S("codigo")} usa a entrada não etária {symbol} ({input.S("coluna")}), mas não tem IS de referência salvo. Abra Inventário > Crescimento e produção, edite essa curva e preencha ‘IS de referência para projeção’.");
                 fixedInputs[symbol]=value;
             }
             string unit=age.S("coluna") switch{"idade_anos"=>"anos","idade_meses"=>"meses",_=>age.S("unidade",model.S("unidade_idade","meses"))};

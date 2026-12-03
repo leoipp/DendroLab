@@ -185,7 +185,7 @@ public static class ProjectModels
             row["fixed_inputs"] = fixedInputs.DeepClone();
         if (index >= 0 && models[index].S("modelo") == family)
             foreach (string key in new[] { "formula", "modelo_nome", "unidade_idade", "entradas", "fixed_inputs", "fixed_input_references" })
-                if (models[index]![key] is { } old)
+                if (request[key] is null && models[index]![key] is { } old)
                     row[key] = old.DeepClone();
         if (request["inputs"] is not null)
         {
