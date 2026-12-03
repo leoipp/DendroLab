@@ -17,7 +17,7 @@ O aplicativo não depende dele em compilação nem execução.
 | Estilos, destaques e gráficos no XLSX | `WorkbookWriter` |
 | Inferência Dense, scalers e categorias | `NeuralModel` |
 | Estatísticas por parcela e fórmulas | `FeaturePreparation`, `Formula` |
-| Viés, linear, Ridge e fallback | `HeightProcessor` |
+| Ajuste Ridge por contexto/lote/ano, fallback por viés | `HeightProcessor` |
 | Modelos de regressão e fronteiras | `RegressionEngine` |
 
 Os testes comparam células de relatórios congelados gerados pelo C para sete

@@ -173,6 +173,8 @@ internal sealed class StructuredEditor : ScrollViewer
 
     private void BuildObject(Panel form, JsonObject obj)
     {
+        if (fieldName == "ajuste_altura")
+            Ui.AddHelp(form, "No modo de ajuste fino, a calibração é separada por contexto, lote e ano da medição. Tenta Ridge na representação final da RNA; se não for elegível ou não atingir R² ≥ 0,5, usa a correção de viés do próprio grupo. Sem alturas observadas elegíveis, mantém a predição da RNA. Se a RNA não produzir uma predição válida, a altura permanece vazia.");
         if (fieldName == "variaveis_customizadas")
         {
             BuildCustomVariable(form, obj);
@@ -187,6 +189,8 @@ internal sealed class StructuredEditor : ScrollViewer
         {
             string key = entry.Key;
             if(fieldName=="processador"&&key=="colunas_direto")continue;
+            if (fieldName == "ajuste_altura" && key is "por_lote" or "fallback_rna_geral") continue;
+            if (fieldName == "finetune" && key is "min_amostras_bias" or "min_amostras_linear") continue;
             var v = entry.Value;
             if (fieldName == "ajuste_altura" && key == "features" && v is JsonArray selectedFeatures)
             {

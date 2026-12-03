@@ -523,13 +523,17 @@ public static class InventoryReport
         string LotLabel(int row)
         {
             var scope = identification.Context(row);
-            return Text(input, row, lot) + (scope.Id.Length > 0 ? " · " + string.Join(" · ", new[] { scope.Origin, scope.Type }.Where(s => s.Length > 0)) : "");
+            string year = double.IsFinite(At(input, row, "Ano_Medicao"))
+                ? At(input, row, "Ano_Medicao").ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+                : "ano desconhecido";
+            return Text(input, row, lot) + " · " + year
+                + (scope.Id.Length > 0 ? " · " + string.Join(" · ", new[] { scope.Origin, scope.Type }.Where(s => s.Length > 0)) : "");
         }
         if (cfg["ajuste_altura"].S("h_mode", "KEEP_FILE") != "KEEP_FILE")
         {
-            output.Add("ESTATÍSTICAS POR LOTE");
+            output.Add("ESTATÍSTICAS POR LOTE E ANO");
             output.Add(
-                "Lote",
+                "Lote · ano",
                 "Método",
                 "N total",
                 "N observações com predição",
@@ -542,8 +546,9 @@ public static class InventoryReport
                 "Desvio padrão resíduos (%)"
             );
             foreach (
-                var group in Enumerable.Range(1, input.Count - 1).GroupBy(r => (Lot: Text(input, r, lot), Scope: identification.Context(r)))
-                    .OrderBy(g => g.Key.Lot, StringComparer.Ordinal)
+                var group in Enumerable.Range(1, input.Count - 1).GroupBy(r => (Lot: Text(input, r, lot),
+                    Year: (int)At(input, r, "Ano_Medicao"), Scope: identification.Context(r)))
+                    .OrderBy(g => g.Key.Lot, StringComparer.Ordinal).ThenBy(g => g.Key.Year)
             )
             {
                 var selected = group

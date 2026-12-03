@@ -28,7 +28,7 @@ O original usa uma exportação de contrato de incertezas, não um diagrama de T
 | `ajuste_altura.features` | Lista cadastrável; no modelo pré-treinado, a seleção e a ordem efetivas das entradas são as do metadata do modelo. |
 | `ajuste_altura.variaveis_customizadas` | Cadastro de fórmula, diferença de datas e coluna do cadastro; parser C#, não execução de Python arbitrário. |
 | `ajuste_altura.estatisticas_parcela` | Cadastro Nome/Coluna/Função/Fórmula/Filtro. |
-| `ajuste_altura.finetune.min_amostras_bias/min_amostras_linear/min_amostras_finetune/ridge_alpha` | Aplicados à calibração escalonada por viés, linear e Ridge da última camada. |
+| `ajuste_altura.finetune.min_amostras_finetune/ridge_alpha` | Controlam o Ridge da representação final da RNA; se ele não for elegível ou não atingir R² ≥ 0,5, aplica-se correção de viés no mesmo lote e ano. |
 | `volume.idade_limite_equacao_geral` | Agora editável em Processamento, além de já utilizado no motor. |
 | `volume.equacoes` | ID, b0/b1/b2, nome/família, fórmula e até 32 entradas com origem, coluna, unidade e fator. Legados mantêm Schumacher–Hall. |
 | `curvas_crescimento.equacoes` | Família, coeficientes, fórmula, ano e vigência manual por ID. Entradas independentes (até 32), inclusive outras variáveis além de idade, com origem, unidade, fator e agregação por parcela. A definição fica preservada por versão. |
@@ -63,9 +63,15 @@ existe no JSON. A leitura do código revelou estes casos:
   próprias no exportador consultado. A comparação IFC está nos resumos.
 - O original carrega `saida.sheets`, mas seu exportador completo não consulta esse
   dicionário ao criar as seis planilhas. O DENDRO passou a respeitar os seis controles.
-- `ajuste_altura.por_lote` e `fallback_rna_geral` são parâmetros da proposta de
-  treinamento CALIBRATE, ainda não portado. O FINETUNE_MODEL original percorre lotes
-  e decide o fallback global separadamente.
+- `ajuste_altura.por_lote` e `fallback_rna_geral` pertencem à proposta de treinamento
+  CALIBRATE, ainda não portado. No FINETUNE_MODEL, a calibração é sempre separada por
+  contexto, lote e ano da medição: tenta Ridge e, se não for elegível ou não atingir
+  R² ≥ 0,5, usa somente correção de viés do próprio grupo. Não toma calibração
+  emprestada de outros lotes ou anos. Sem nenhuma altura observada elegível no grupo,
+  mantém a predição original da RNA. Predições inválidas permanecem ausentes; não são
+  substituídas por médias de outros indivíduos.
+- `ajuste_altura.finetune.min_amostras_bias` e `min_amostras_linear` são mantidos para
+  compatibilidade com projetos antigos, mas não alteram o FINETUNE_MODEL atual.
 - `finetune.epochs/learning_rate/patience/batch_size` são carregados, mas a última
   camada do método consultado é ajustada por Ridge; não há treinamento Adam nessa etapa.
 
