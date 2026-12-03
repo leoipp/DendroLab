@@ -7,6 +7,24 @@ namespace Dendro.Core.NeuralNetworks;
 
 public static class HeightProcessor
 {
+    private static readonly HashSet<string> HeightSummaryFeatures = new(StringComparer.Ordinal)
+    {
+        "Mín. de H",
+        "Média de H",
+        "Máx. de H",
+    };
+
+    private static void ImputeMissingHeightSummaries(NeuralModel model, double[] numerical)
+    {
+        for (int i = 0; i < numerical.Length && i < model.Numerical.Length && i < model.Mean.Length; i++)
+            if (!double.IsFinite(numerical[i])
+                && HeightSummaryFeatures.Contains(model.Numerical[i])
+                && double.IsFinite(model.Mean[i]))
+                // The model mean becomes zero after its own normalization, a neutral
+                // value for plots without any observed heights in that year.
+                numerical[i] = model.Mean[i];
+    }
+
     private sealed class PredictionState(NeuralModel model, int numericalCount, int categoricalCount, int hiddenCount)
     {
         public PredictionWorkspace Workspace { get; } = model.CreatePredictionWorkspace();
@@ -218,6 +236,7 @@ public static class HeightProcessor
                 }
                 for (int i = 0; i < categoricalColumns.Length; i++)
                     state.Categorical[i] = input.Text(row, categoricalColumns[i]);
+                ImputeMissingHeightSummaries(model, state.Numerical);
                 double prediction = model.Predict(state.Numerical, state.Categorical,
                     state.Workspace, state.Hidden);
                 var accumulator = sums[rowGroups[row]];
@@ -275,7 +294,7 @@ public static class HeightProcessor
             if ((group & 255) == 0) cancellation.ThrowIfCancellationRequested();
             Calibration fit = localSums[group].Fit(fineTuneConfig);
             localFits[group] = fit;
-            methodNames[group] = fit.Method switch { 3 => "FINETUNE", 1 => "BIAS", _ => "RAW" };
+            methodNames[group] = fit.Method switch { 3 => "FINETUNE", 1 => "BIAS", _ => "MODEL_GENERAL" };
             if ((group & 255) == 255)
                 progress?.Invoke(29, $"Ajuste fino: {group + 1:N0} de {localSums.Length:N0} grupos lote/ano…");
         }
@@ -300,6 +319,7 @@ public static class HeightProcessor
                 }
                 for (int i = 0; i < categoricalColumns.Length; i++)
                     state.Categorical[i] = input.Text(row, categoricalColumns[i]);
+                ImputeMissingHeightSummaries(model, state.Numerical);
                 double prediction = model.Predict(state.Numerical, state.Categorical,
                     state.Workspace, state.Hidden);
                 estimated[row] = localFits[rowGroups[row]].Predict(prediction, state.Hidden);
@@ -403,6 +423,7 @@ public static class HeightProcessor
                 observed[r] = input.Number(r, hc);
                 for (int i = 0; i < numeric.Length; i++) state.Numerical[i] = input.Number(r, numeric[i]);
                 for (int i = 0; i < categorical.Length; i++) state.Categorical[i] = input.Text(r, categorical[i]);
+                ImputeMissingHeightSummaries(model, state.Numerical);
                 predictions[r] = model.Predict(
                     state.Numerical, state.Categorical, state.Workspace);
                 if (++state.PendingRows >= 8192)
