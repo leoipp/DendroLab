@@ -20,7 +20,7 @@ public static class DirectOutputColumns
     {
         string[] context = ["Parcela_ID", "Contexto_ID", "Base_Origem", "Tipo_Inventario"];
         if (level == "arvore")
-            return ["Talhão", "Parcela", "Lote", "Ano_Medicao", "Linha_Origem", "DAP", "H", "AS", "Idade_anos", "Volume_m3",
+            return ["Talhão", "Parcela", "Lote", "Ano_Medicao", "Linha_Origem", "DAP", "H", "H_obs", "H_est", "AS", "Idade_anos", "Volume_m3",
                 .. VolumeTypes.Select(type => type + "_m3"), "Volume_Taper_Total_m3", "Volume_Taper_Comercial_m3", "Dif_Taper_Total_VTCC_m3", "Dif_Taper_Comercial_VCCC_m3", RegistryAgeFallback.FlagColumn, RegistryAgeFallback.DateColumn, .. context];
         if (level == "parcela")
             return ["Grupo", "Talhão", "Parcela", "Lote", "Ano_Medicao", "N_Parcelas", "DAP_medio", "Dq", "H_medio", "DAPd", "Hd", "IS", "AB",
@@ -36,7 +36,7 @@ public static class DirectOutputColumns
 
     public static bool Required(string level, string column) => column is "Contexto_ID" or "Base_Origem" or "Tipo_Inventario" or "Ano_Medicao"
         || (level is "arvore" or "parcela") && (column is "Talhão" or "Parcela" or "Lote" or "Parcela_ID" or "Idade_anos")
-        || level == "arvore" && column is "Linha_Origem" or "DAP" or "H" or "Volume_m3"
+        || level == "arvore" && column is "Linha_Origem" or "DAP" or "H" or "H_obs" or "H_est" or "Volume_m3"
         || level == "parcela" && column is "Data_Medicao" or "area_corr"
         || level != "arvore" && column == "Data_Medicao"
         || level != "arvore" && column is "VTCC_m3_ha" or "Fustes_ha" or "VMI_m3_fuste"

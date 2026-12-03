@@ -115,7 +115,7 @@ public sealed class DirectInventorySummary : IDisposable
         temporary = Path.Combine(Path.GetDirectoryName(output)!, ".dendrolab-" + Guid.NewGuid().ToString("N") + ".tmp");
         writer = new CompactBankWriter(temporary);
         if (levels.Contains("arvore")) trees = AddTable("arvore",[
-            "Talhão", "Parcela", "Lote", "Ano_Medicao", "Linha_Origem", "DAP", "H", "AS", "Idade_anos", "Volume_m3",
+            "Talhão", "Parcela", "Lote", "Ano_Medicao", "Linha_Origem", "DAP", "H", "H_obs", "H_est", "AS", "Idade_anos", "Volume_m3",
             "VTCC_m3", "VCCC_m3", "VTSC_m3", "VCSC_m3",
             RegistryAgeFallback.FlagColumn, RegistryAgeFallback.DateColumn,
             "Parcela_ID", "Contexto_ID", "Base_Origem", "Tipo_Inventario",
@@ -125,7 +125,8 @@ public sealed class DirectInventorySummary : IDisposable
         double treeVolume, bool stem, double area, double effective, string inferred, string planted,
         double dap = double.NaN, double height = double.NaN, string? plotId = null, InventoryContext? context = null, string measurement = "", string curveId = "",
         double commercialVolume = double.NaN, double vtcc = double.NaN, double vtsc = double.NaN, double vcsc = double.NaN,
-        double taperTotal = double.NaN, double taperCommercial = double.NaN)
+        double taperTotal = double.NaN, double taperCommercial = double.NaN,
+        double observedHeight = double.NaN, double estimatedHeight = double.NaN)
     {
         rows++;
         if (double.IsFinite(treeVolume)) volume += treeVolume;
@@ -179,7 +180,7 @@ public sealed class DirectInventorySummary : IDisposable
         if (double.IsFinite(taperTotal) && double.IsFinite(vtcc)) p.TaperDiffTotal += taperTotal - vtcc;
         if (double.IsFinite(taperCommercial) && double.IsFinite(commercialVolume)) p.TaperDiffCommercial += taperCommercial - commercialVolume;
         if (trees != null) AddRow(trees, [stand, plot, lot, year == 0 ? null : (double)year,
-            (double)sourceRow, dap, height, Math.PI * Math.Pow(dap / 10, 2) / 40000, age, treeVolume, vtcc, commercialVolume, vtsc, vcsc, taperTotal, taperCommercial,
+            (double)sourceRow, dap, height, observedHeight, estimatedHeight, Math.PI * Math.Pow(dap / 10, 2) / 40000, age, treeVolume, vtcc, commercialVolume, vtsc, vcsc, taperTotal, taperCommercial,
             double.IsFinite(taperTotal) && double.IsFinite(vtcc) ? taperTotal - vtcc : double.NaN,
             double.IsFinite(taperCommercial) && double.IsFinite(commercialVolume) ? taperCommercial - commercialVolume : double.NaN,
             inferred, planted, key, context.Id, context.Origin, context.Type]);

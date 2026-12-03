@@ -594,6 +594,7 @@ public sealed class InventoryProcessor
             && (mode == "KEEP_FILE" || !cfg.At("saida.sheets").B("h_ajuste", true));
         int keepFileHeightObserved = mode == "KEEP_FILE" && !useRna ? input.Column("H_obs") : -1;
         int keepFileHeightFinal = mode == "KEEP_FILE" && !useRna ? input.Column("H_final") : -1;
+        int observedHeightOutput = input.Column("H_obs"), estimatedHeightOutput = input.Column("H_est");
         int keepFileFilledHeightCount = 0;
         int totalInputRows = input.Count - 1;
         for (int r = 1; r < input.Count; r++)
@@ -715,7 +716,9 @@ public sealed class InventoryProcessor
                 direct.Add(stand, plot, lot, t.Year, r + 1, age, volume, dap > 0, area, effective,
                     input.Text(r, fallbackFlag), input.Text(r, fallbackDate), dap, h, t.PlotIdentity, t.Inventory, t.Measurement, t.Curve,
                     commercialVolume, estimates.Vtcc, estimates.Vtsc, estimates.Vcsc,
-                    taperEstimate?.Total ?? double.NaN, taperEstimate?.Commercial ?? double.NaN);
+                    taperEstimate?.Total ?? double.NaN, taperEstimate?.Commercial ?? double.NaN,
+                    observedHeightOutput >= 0 ? input.Number(r, observedHeightOutput) : double.NaN,
+                    estimatedHeightOutput >= 0 ? input.Number(r, estimatedHeightOutput) : double.NaN);
                 if (releaseInputRowsAsProcessed) input.ReleaseRowValues(r);
                 continue;
             }

@@ -375,7 +375,7 @@ internal static class StreamingDirectProcessor
             string plotId = identity.PlotKey(row, rowNumber, context);
             summary.Add(stand, plot, lot, temporal ? InventoryMath.Year(measured) : 0, rowNumber, age,
                 volume, dap > 0, area, effective, "", "", dap, height, plotId, context, measurement, curve,
-                vtcc: volume);
+                vtcc: volume, observedHeight: height);
         }
         cancellation.ThrowIfCancellationRequested();
         if (rows == 0) throw new InvalidDataException("O inventário não contém árvores.");
