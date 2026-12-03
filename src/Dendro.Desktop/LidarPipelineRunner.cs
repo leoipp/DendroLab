@@ -34,7 +34,7 @@ internal static class LidarPipelineRunner
                     .Where(path => Path.GetExtension(path).Equals(".las", StringComparison.OrdinalIgnoreCase)
                         || Path.GetExtension(path).Equals(".laz", StringComparison.OrdinalIgnoreCase))
                     .GroupBy(path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase)
-                    .Select(group => group.OrderByDescending(path => Path.GetExtension(path).Equals(".laz", StringComparison.OrdinalIgnoreCase))
+                    .Select(group => group.OrderByDescending(path => Path.GetExtension(path).Equals(".las", StringComparison.OrdinalIgnoreCase))
                         .ThenBy(path => path, StringComparer.OrdinalIgnoreCase).First())
                     .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
                     .ToArray()
@@ -54,7 +54,7 @@ internal static class LidarPipelineRunner
             string step = N(Math.Round(Math.Sqrt(1d / options.TargetDensity), 2));
             string inputList = Path.Combine(info, "input_files.txt");
             File.WriteAllLines(inputList, originalFiles, new System.Text.UTF8Encoding(false));
-            log.Report($"Entradas: {originalFiles.Length:N0} arquivos LAS/LAZ únicos.{(duplicateFormats > 0 ? $" {duplicateFormats:N0} pares com mesmo nome foram deduplicados, priorizando LAZ." : "")}");
+            log.Report($"Entradas: {originalFiles.Length:N0} arquivos LAS/LAZ únicos.{(duplicateFormats > 0 ? $" {duplicateFormats:N0} pares com mesmo nome foram deduplicados, priorizando LAS." : "")}");
             var stages = new (string Label, string Exe, string[] Args)[]
             {
                 ("1/9 · Catálogo", "lasinfo64.exe", ["-cpu64", "-lof", inputList, "-merged", "-o", Path.Combine(info, "catalog.txt"), "-cd", "-histo", "gps_time", "20"]),
