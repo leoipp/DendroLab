@@ -419,6 +419,7 @@
                   DockPanel.Dock="Top"
                   Content="Limpar histórico"
                   HorizontalAlignment="Right"
+                  Margin="2,2,2,0"
                   Click="ClearHistoryClick"
                 />
                 <TextBox
@@ -428,7 +429,7 @@
                   TextWrapping="Wrap"
                   BorderThickness="0"
                   VerticalScrollBarVisibility="Auto"
-                  Margin="8"
+                  Margin="2"
                 />
               </DockPanel>
             </ad:LayoutAnchorable>

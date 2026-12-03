@@ -56,6 +56,7 @@ internal sealed class StructuredEditor : ScrollViewer
         ["estatisticas_parcela"] = "Estatísticas por parcela",
         ["variaveis_customizadas"] = "Parâmetros avançados",
         ["h_mode"] = "Modo de altura",
+        ["periodo_estatisticas"] = "Agrupar estatísticas da RNA por",
         ["modelo_geral"] = "Modelo geral (ZIP)",
         ["caminho"] = "Caminho",
         ["debug"] = "Debug",
@@ -174,7 +175,7 @@ internal sealed class StructuredEditor : ScrollViewer
     private void BuildObject(Panel form, JsonObject obj)
     {
         if (fieldName == "ajuste_altura")
-            Ui.AddHelp(form, "No modo de ajuste fino, a calibração é separada por contexto, lote e ano da medição. Tenta Ridge na representação final da RNA; se não for elegível ou não atingir R² ≥ 0,5, usa a correção de viés do próprio grupo. Sem alturas observadas elegíveis, mantém a predição da RNA. Se a RNA não produzir uma predição válida, a altura permanece vazia.");
+            Ui.AddHelp(form, "As estatísticas de parcela usadas como entradas da RNA são agrupadas por contexto, talhão, parcela, lote e período selecionado. O padrão é ano da data de medição, então dias diferentes do mesmo ano podem compartilhar essas estatísticas sem misturar anos ou contextos. No ajuste fino, a calibração também é separada por contexto, lote e ano da medição.");
         if (fieldName == "variaveis_customizadas")
         {
             BuildCustomVariable(form, obj);
@@ -214,6 +215,7 @@ internal sealed class StructuredEditor : ScrollViewer
             (string Code, string Title)[]? options = (fieldName, key) switch
             {
                 ("ajuste_altura", "h_mode") => [("KEEP_FILE", "Usar alturas do arquivo"), ("MODEL_GENERAL", "Estimar alturas com a RNA geral"), ("FINETUNE_MODEL", "Ajustar a RNA geral aos dados do inventário")],
+                ("ajuste_altura", "periodo_estatisticas") => [("ANO_MEDICAO", "Ano da data de medição"), ("DATA_MEDICAO", "Data exata da medição")],
                 ("processador", "modo") => [("completo", "Inventário com revisão e aprovação"), ("resumo_direto", "Resumo direto por nível")],
                 ("processador", "inventory_type") => [("", "Selecionar tipo de inventário"), ("IFC", "IFC"), ("IFPC", "IFPC"), ("MISTO", "Misto (IFC e IFPC por linha)")],
                 ("processador", "factor_scope") => [("talhao", "Talhão"), ("lote", "Lote")],

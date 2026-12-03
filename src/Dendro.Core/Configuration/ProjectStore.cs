@@ -287,6 +287,8 @@ public static class ProjectStore
         string mode = height.S("h_mode");
         if (mode is not ("KEEP_FILE" or "MODEL_GENERAL" or "FINETUNE_MODEL" or "CALIBRATE"))
             throw new InvalidDataException("Modo de altura desconhecido.");
+        if (height.S("periodo_estatisticas") is not ("ANO_MEDICAO" or "DATA_MEDICAO"))
+            throw new InvalidDataException("Período das estatísticas da RNA inválido.");
         if (
             mode is "MODEL_GENERAL" or "FINETUNE_MODEL"
             && height["modelo_geral"].S("caminho").Length == 0

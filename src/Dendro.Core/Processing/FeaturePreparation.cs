@@ -151,7 +151,9 @@ public static class FeaturePreparation
         }
         int stand = t.Require(cols.S("talhao", "Talhão")),
             plot = t.Require(cols.S("parcela", "Parcela"));
-        bool temporal = cfg["estatisticas"].B("chave_temporal_ativa");
+        string statisticsPeriod = h.S("periodo_estatisticas", "ANO_MEDICAO");
+        if (statisticsPeriod is not ("ANO_MEDICAO" or "DATA_MEDICAO"))
+            throw new InvalidDataException("Período das estatísticas da RNA inválido. Escolha ano ou data de medição.");
         Dictionary<string, List<int>>? groups = null;
         IEnumerable<List<int>> GetGroups()
         {
@@ -160,7 +162,10 @@ public static class FeaturePreparation
                 groups = new Dictionary<string, List<int>>(StringComparer.Ordinal);
                 for (int row = 1; row < t.Count; row++)
                 {
-                    string key = identification.PlotKey(row);
+                    int measurementYear = (int)t.Number(row, year);
+                    string key = statisticsPeriod == "ANO_MEDICAO"
+                        ? identification.PlotYearKey(row, measurementYear)
+                        : identification.PlotKey(row);
                     if (!groups.TryGetValue(key, out var rows)) groups.Add(key, rows = []);
                     rows.Add(row);
                 }

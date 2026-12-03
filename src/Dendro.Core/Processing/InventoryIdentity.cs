@@ -65,6 +65,7 @@ public sealed class InventoryIdentity
     private readonly Dictionary<(string Type, string Origin), InventoryContext> contexts = new();
     private readonly Dictionary<InventoryKeyFingerprint, string> plots = new();
     private readonly Dictionary<InventoryKeyFingerprint, (string Stand, string Lot, string Plot)> plotDetails = new();
+    private readonly Dictionary<string, (string Stand, string Lot, string Plot)> plotYearDetails = new(StringComparer.Ordinal);
     private readonly int standColumn, lotColumn, plotColumn;
     private readonly Dictionary<double, string> dates = new();
     private readonly Dictionary<DataTable, (int Source, int Target)[]> copiedColumns = new();
@@ -152,6 +153,28 @@ public sealed class InventoryIdentity
         plotDetails.TryAdd(key, details);
         if (!plots.TryGetValue(key, out string? stored)) plots[key] = stored = key.ToHexString();
         return stored;
+    }
+    public string PlotYearKey(int row, int measurementYear)
+    {
+        string year = measurementYear.ToString(CultureInfo.InvariantCulture);
+        var values = new List<string> { Context(row).Id };
+        bool yearIncluded = false;
+        foreach (int column in plotColumns)
+        {
+            if (column == dateColumn)
+            {
+                values.Add(year);
+                yearIncluded = true;
+            }
+            else values.Add(input.Text(row, column));
+        }
+        if (!yearIncluded) values.Add(year);
+        string key = Hash(JsonSerializer.Serialize(values));
+        var details = (Stand: input.Text(row, standColumn), Lot: input.Text(row, lotColumn), Plot: input.Text(row, plotColumn));
+        if (plotYearDetails.TryGetValue(key, out var first) && first != details)
+            throw new InvalidDataException("A chave anual de parcela está agrupando talhões, lotes ou números de parcela diferentes. Revise Configurações > Identificação.");
+        plotYearDetails.TryAdd(key, details);
+        return key;
     }
     public static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     public void CopyKeyFields(DataTable destination, int targetRow, int sourceRow)
