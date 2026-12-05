@@ -245,9 +245,12 @@ internal sealed class BiologicalAssetView : ToolFormView
         if(vectorKeyIndex<0)throw new InvalidDataException($"A coluna de vínculo '{shapeKey}' não existe no DBF do shapefile.");
         using(var asset=new TableCursor(new TableSource(assetPath,tableName)))
         {
-            int keyIndex=Array.IndexOf(asset.Columns,baseKey),imaIndex=FindOutputColumn("IMA7"),curveIndex=FindOutputColumn("IMA7-Curva");
+            int keyIndex=Array.IndexOf(asset.Columns,baseKey);
+            int imaIndex=asset.Columns.Length-2,curveIndex=asset.Columns.Length-1;
             if(keyIndex<0)throw new InvalidDataException($"A coluna de vínculo '{baseKey}' não existe na tabela base do ativo.");
-            if(imaIndex<0||curveIndex<0)throw new InvalidOperationException("Ative a projeção e confirme a curva para calcular IMA7 e IMA7-Curva antes de atualizar o shapefile.");
+            if(imaIndex<0||!asset.Columns[imaIndex].StartsWith("IMA7",StringComparison.OrdinalIgnoreCase)
+                ||!asset.Columns[curveIndex].StartsWith("IMA7-Curva",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Ative a projeção e confirme a curva para calcular IMA7 e IMA7-Curva antes de atualizar o shapefile.");
             var values=new Dictionary<string,(string Ima,string Curve)>(StringComparer.Ordinal);
             foreach(var row in asset.Rows())
             {
@@ -268,16 +271,6 @@ internal sealed class BiologicalAssetView : ToolFormView
                 attributes.Rows[row][shapeCurveField]=pair.Curve;
             }
 
-            int FindOutputColumn(string name)
-            {
-                int exact=Array.IndexOf(asset.Columns,name);if(exact>=0)return exact;
-                for(int suffix=2;suffix<=asset.Columns.Length;suffix++)
-                {
-                    int candidate=Array.IndexOf(asset.Columns,name+"_"+suffix.ToString(CultureInfo.InvariantCulture));
-                    if(candidate>=0)return candidate;
-                }
-                return -1;
-            }
         }
         dbf.Write(attributes);
         return shapefile;
