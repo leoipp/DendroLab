@@ -148,22 +148,34 @@ internal sealed class VectorAttributeTable : DockPanel, IContextRibbonActions
     {
         grid.CommitEdit(DataGridEditingUnit.Cell,true);
         grid.CommitEdit(DataGridEditingUnit.Row,true);
-        string? output=Ui.SaveFile("Planilha Excel|*.xlsx",Path.GetFileNameWithoutExtension(dbf.FilePath)+"_atributos.xlsx");
+        await ExportAttributesToExcel(owner,dbf,table,Path.GetFileNameWithoutExtension(dbf.FilePath)+"_atributos.xlsx");
+    }
+
+    internal static async Task ExportShapefileAttributes(MainWindow owner,string shapefile)
+    {
+        string resolved=owner.Session.Resolve(shapefile);
+        var prepared=await Task.Run(()=>Prepare(resolved));
+        await ExportAttributesToExcel(owner,prepared.Dbf,prepared.Table,Path.GetFileNameWithoutExtension(shapefile)+"_atributos.xlsx");
+    }
+
+    private static async Task ExportAttributesToExcel(MainWindow owner,DbfTable dbf,DataTable table,string fileName)
+    {
+        string? output=Ui.SaveFile("Planilha Excel|*.xlsx",fileName);
         if(output==null)return;
         string[] headers=dbf.Fields.Select(field=>field.Name).ToArray();
-        object?[] ConvertRow(byte[] row)
+        object?[] ConvertRow(DataRow row)
         {
             var values=new object?[dbf.Fields.Count];
             for(int index=0;index<dbf.Fields.Count;index++)
             {
-                var field=dbf.Fields[index];string value=dbf.ReadValue(row,index);
+                var field=dbf.Fields[index];string value=Convert.ToString(row[field.Name],CultureInfo.InvariantCulture)??"";
                 values[index]=field.Type is 'N' or 'F' or 'I'
                     &&double.TryParse(value,NumberStyles.Float,CultureInfo.InvariantCulture,out double number)
                     ?number:value;
             }
             return values;
         }
-        object?[][] rows=dbf.Rows.Select(ConvertRow).ToArray();
+        object?[][] rows=table.Rows.Cast<DataRow>().Select(ConvertRow).ToArray();
         var cancellation=owner.OperationCancellation;
         owner.StartTableOperation("Exportando tabela de atributos para Excel…");
         await Task.Run(()=>ProjectStore.AtomicWrite(output,temporary=>StreamingExcelWriter.Write(temporary,headers,rows,cancellation),true),cancellation);
