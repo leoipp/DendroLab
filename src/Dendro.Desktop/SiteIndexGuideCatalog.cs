@@ -60,7 +60,13 @@ internal static class SiteIndexGuideCatalog
                 numbers[index] = index + 1;
             }
             string source = Path.GetFileName(chart.S("path"));
-            string label = $"{saved.S("code")} · {saved.S("source_y")} · base {chartBaseAge:G6} anos · ±{deviation:G4}%"
+            string method = saved.S("curve_method") switch
+            {
+                "ada_chapman_richards" => "ADA · Chapman–Richards",
+                "gada_chapman_richards" => "GADA · Chapman–Richards",
+                _ => "anamórfica",
+            };
+            string label = $"{saved.S("code")} · {saved.S("source_y")} · {method} · base {chartBaseAge:G6} anos · ±{deviation:G4}%"
                 + (source.Length > 0 ? $" · {source}" : "");
             guides.Add(new(label, saved.S("source_y"), chartBaseAge, indices, classes, numbers));
         }

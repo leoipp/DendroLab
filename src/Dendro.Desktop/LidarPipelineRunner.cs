@@ -20,9 +20,13 @@ internal static class LidarPipelineRunner
     {
         Validate(options);
         int completed = 0, totalStages = options.Projects.Length * (11 + (options.GenerateCubicMean ? 1 : 0) + (options.GenerateStdDev ? 1 : 0) + (options.ConvertAsciiToTiff ? 1 : 0) + (options.MosaicTiffs ? 1 : 0) + (options.DetectTrees ? 1 : 0) + (options.CleanupIntermediates ? 1 : 0));
-        int cores = Math.Max(1, Environment.ProcessorCount);
+        // Leave CPU and memory bandwidth for the rest of the desktop. LAStools creates
+        // internal workers per command; using every logical processor makes a batch
+        // monopolize the machine and multiplies each worker's temporary buffers.
+        int cores = Math.Max(1, Environment.ProcessorCount / 2);
         string lp = Path.GetFullPath(options.LastoolsPath), root = Path.GetFullPath(options.WorkBase);
         bool allOk = true;
+        log.Report($"Recursos: projetos em sequência; até {cores} núcleo(s) por etapa do LAStools (de {Environment.ProcessorCount} disponíveis).");
         foreach (string project in options.Projects)
         {
             token.ThrowIfCancellationRequested();
@@ -277,18 +281,53 @@ internal static class LidarPipelineRunner
         try
         {
             if (!process.Start()) { log.Report("ERRO: não foi possível iniciar o executável."); return false; }
-            Task stdout = PumpAsync(process.StandardOutput, log), stderr = PumpAsync(process.StandardError, log);
+            Task<CommandOutput> stdout = PumpAsync(process.StandardOutput, "stdout", log),
+                stderr = PumpAsync(process.StandardError, "stderr", log);
             using var registration = token.Register(() => { try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { } });
-            await process.WaitForExitAsync(token); await Task.WhenAll(stdout, stderr);
+            try { await process.WaitForExitAsync(token); }
+            catch (OperationCanceledException)
+            {
+                try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+                try { await process.WaitForExitAsync(); } catch { }
+                try { await Task.WhenAll(stdout, stderr); } catch { }
+                throw;
+            }
+            var output = await Task.WhenAll(stdout, stderr);
             if (process.ExitCode == 0) return true;
+            foreach (string line in output.SelectMany(item => item.Tail).TakeLast(20)) log.Report("  Saída final: " + line);
             log.Report($"ERRO: {Path.GetFileName(executable)} terminou com código {process.ExitCode}."); return false;
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { log.Report($"ERRO ao executar {executable}: {ex.Message}"); return false; }
     }
 
-    private static async Task PumpAsync(StreamReader reader, IProgress<string> log)
-    { while (await reader.ReadLineAsync() is { } line) if (line.Length > 0) log.Report("  " + line); }
+    private sealed record CommandOutput(long Lines, string[] Tail);
+
+    private static async Task<CommandOutput> PumpAsync(StreamReader reader, string streamName, IProgress<string> log)
+    {
+        const int tailCapacity = 40;
+        var tail = new Queue<string>(tailCapacity);
+        long totalLines = 0, linesSinceReport = 0;
+        var timer = Stopwatch.StartNew();
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            totalLines++;
+            linesSinceReport++;
+            string compact = line.Length > 500 ? line[..500] + "…" : line;
+            if (tail.Count == tailCapacity) tail.Dequeue();
+            tail.Enqueue($"{streamName}: {compact}");
+            // Do not post every LAStools line to WPF's dispatcher. Large tile batches can
+            // otherwise queue UI callbacks much faster than the UI can append and render them.
+            if (timer.Elapsed >= TimeSpan.FromSeconds(5))
+            {
+                log.Report($"  {streamName}: {linesSinceReport:N0} linhas recebidas; última: {compact}");
+                linesSinceReport = 0;
+                timer.Restart();
+            }
+        }
+        if (linesSinceReport > 0) log.Report($"  {streamName}: {linesSinceReport:N0} linha(s) recebida(s).");
+        return new(totalLines, tail.ToArray());
+    }
     private static string QuoteForDisplay(string value) => value.Any(char.IsWhiteSpace) ? "\"" + value.Replace("\"", "\\\"") + "\"" : value;
 
     private static void Validate(LidarPipelineOptions o)

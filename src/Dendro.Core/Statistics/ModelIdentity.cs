@@ -24,7 +24,7 @@ public static class ModelIdentity
             .Select(m => m.Value)
             .ToHashSet(StringComparer.Ordinal);
         if (
-            family.Parameters is < 1 or > 4
+            family.Parameters is < 1 or > RegressionEngine.MaximumParameters
             || !coefficientNames.SetEquals(
                 Enumerable.Range(0, family.Parameters).Select(i => "b" + i)
             )
@@ -120,18 +120,19 @@ public static class ModelIdentity
             summary["notes"] =
                 summary.S("notes")
                 + " Resíduo numericamente nulo: não há variância residual para uma inferência F confiável.";
-        var details = new DataTable(["Grupo", "N", "SQ resíduos", "RMSE", "b0", "b1", "b2", "b3"]);
-        void Add(JsonNode fit, string label) =>
-            details.Add(
+        var details = new DataTable(new[] { "Grupo", "N", "SQ resíduos", "RMSE" }
+            .Concat(Enumerable.Range(0, family.Parameters).Select(i => "b" + i)).ToArray());
+        void Add(JsonNode fit, string label)
+        {
+            var values = new List<object?> {
                 label,
                 fit.N("n"),
                 fit.N("rmse") * fit.N("rmse") * fit.N("n"),
-                fit.N("rmse"),
-                fit.N("b0"),
-                fit.N("b1"),
-                fit.N("b2"),
-                fit.N("b3")
-            );
+                fit.N("rmse")
+            };
+            values.AddRange(Enumerable.Range(0, family.Parameters).Select(i => (object?)fit.N("b" + i)));
+            details.Add(values.ToArray());
+        }
         Add(common, "Equação comum");
         foreach (var fit in separateFits)
             Add(fit!, fit.S("group"));

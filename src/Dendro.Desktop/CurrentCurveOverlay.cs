@@ -132,7 +132,7 @@ internal static class CurrentCurveOverlay
 
         double[] coefficients = selected["coefficients"] is JsonArray savedCoefficients
             ? savedCoefficients.Select(value => JsonExtensions.Number(value)).ToArray()
-            : Enumerable.Range(0, 4).Where(index => selected[$"b{index}"] != null)
+            : Enumerable.Range(0, Dendro.Core.Regression.RegressionEngine.MaximumParameters).Where(index => selected[$"b{index}"] != null)
                 .Select(index => selected.N($"b{index}")).ToArray();
         int predictors = (int)selected.N("predictors",
             selected["entradas"] is JsonArray inputs ? inputs.Count : 1);

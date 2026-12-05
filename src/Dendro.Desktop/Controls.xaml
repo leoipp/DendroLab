@@ -9,6 +9,7 @@
   <SolidColorBrush x:Key="Ui.Border" Color="#D6E0EC" />
   <SolidColorBrush x:Key="Ui.Surface" Color="#F5F8FB" />
   <SolidColorBrush x:Key="Ui.Critical" Color="#8C2934" />
+  <DropShadowEffect x:Key="PaneShadow" Color="#263D52" BlurRadius="10" ShadowDepth="1" Direction="270" Opacity="0.10" />
   <Style x:Key="SliderTrackButton" TargetType="RepeatButton">
     <Setter Property="Focusable" Value="False" />
     <Setter Property="MinWidth" Value="0" />
@@ -660,6 +661,8 @@
           <StackPanel HorizontalAlignment="Center">
             <local:CommandIcon
               Kind="{Binding Tag,RelativeSource={RelativeSource AncestorType=Button}}"
+              Width="{x:Static local:CommandIcon.RibbonSize}"
+              Height="{x:Static local:CommandIcon.RibbonSize}"
               Margin="0,0,0,6"
             />
             <TextBlock

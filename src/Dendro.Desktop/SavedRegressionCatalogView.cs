@@ -6,9 +6,8 @@ using Dendro.Core.Regression;
 
 namespace Dendro.Desktop;
 
-internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable
+internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable, IContextRibbonActions
 {
-    private const int PageSize = 500;
     private sealed record Row(SavedRegressionModel Model)
     {
         public string Id => Model.Id;
@@ -24,13 +23,12 @@ internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable
     private readonly DataGrid grid = new();
     private readonly Button remove;
     private readonly Button export;
-    private readonly Button previous;
-    private readonly Button next;
-    private readonly TextBlock pageCaption = Ui.Text("");
     private readonly TextBlock status = Ui.Text("");
+    private readonly StackPanel ribbonActions = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private Row[] rows = [];
-    private int page;
     private bool disposed;
+    public bool UseRibbonActions => true;
+    public string RibbonTabHeader => "Tabela";
 
     internal SavedRegressionCatalogView(MainWindow owner, ProjectSession session)
     {
@@ -39,12 +37,6 @@ internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable
         session.Changed += SessionChanged;
         LastChildFill = true;
         Background = System.Windows.Media.Brushes.White;
-
-        var header = new StackPanel { Margin = new Thickness(8, 6, 8, 4) };
-        header.Children.Add(Ui.Text("Regressões salvas", 22));
-        Ui.AddHelp(header, "Ajustes salvos a partir dos resultados de regressão. Este é o mesmo catálogo usado por Aplicar regressões; remova aqui os modelos que não devem mais aparecer lá.");
-        DockPanel.SetDock(header, Dock.Top);
-        Children.Add(header);
 
         grid.AutoGenerateColumns = false;
         grid.IsReadOnly = true;
@@ -61,29 +53,12 @@ internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable
         grid.Columns.Add(Column("Fórmula", nameof(Row.Formula), new DataGridLength(1, DataGridLengthUnitType.Star)));
         grid.Columns.Add(Column("Preditores originais", nameof(Row.SourcePredictors), 220));
         grid.SelectionChanged += (_, _) => UpdateActions();
-        var actions = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-        actions.Children.Add(Ui.IconButton("Atualizar catálogo", CommandIconKind.Restore, Refresh));
-        remove = Ui.IconButton("Remover regressões selecionadas", CommandIconKind.Remove, () => _ = owner.Execute(RemoveSelected));
-        actions.Children.Add(remove);
-        export = Ui.IconButton("Exportar tabela XLSX", CommandIconKind.Export,
+        var refresh = ContextRibbonActions.Action(owner, "Atualizar catálogo", CommandIconKind.Restore, Refresh);
+        remove = ContextRibbonActions.Action(owner, "Excluir selecionados", CommandIconKind.Remove, () => _ = owner.Execute(RemoveSelected));
+        export = ContextRibbonActions.Action(owner, "Exportar", CommandIconKind.Export,
             () => _ = owner.Execute(() => TableGridExport.Export(owner, grid, "Regressoes_salvas.xlsx", rows)));
-        actions.Children.Add(export);
 
-        previous = PageButton("Página anterior", CommandIconKind.ArrowLeft, () => ShowPage(page - 1));
-        next = PageButton("Próxima página", CommandIconKind.ArrowRight, () => ShowPage(page + 1));
-        var navigation = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        navigation.Children.Add(previous);
-        pageCaption.Margin = new Thickness(6, 3, 6, 3);
-        pageCaption.VerticalAlignment = VerticalAlignment.Center;
-        navigation.Children.Add(pageCaption);
-        navigation.Children.Add(next);
-
-        var toolbar = new DockPanel { Margin = new Thickness(4, 1, 4, 3), LastChildFill = true };
-        DockPanel.SetDock(navigation, Dock.Right);
-        toolbar.Children.Add(navigation);
-        toolbar.Children.Add(actions);
-        DockPanel.SetDock(toolbar, Dock.Top);
-        Children.Add(toolbar);
+        ribbonActions.Children.Add(ContextRibbonActions.Group(owner, "Catálogo", refresh, remove, export));
 
         status.Margin = new Thickness(8, 4, 8, 8);
         DockPanel.SetDock(status, Dock.Bottom);
@@ -99,15 +74,8 @@ internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable
     private static DataGridTextColumn Column(string header, string binding, DataGridLength width) =>
         new() { Header = header, Binding = new Binding(binding), Width = width };
 
-    private static Button PageButton(string tooltip, CommandIconKind icon, Action action)
-    {
-        var button = Ui.IconButton(tooltip, icon, action);
-        button.Width = button.MinWidth = 32;
-        button.Height = button.MinHeight = 30;
-        button.Padding = new Thickness(5);
-        button.Margin = new Thickness(1);
-        return button;
-    }
+    public void AttachRibbonActions(Panel target) => ContextRibbonActions.Attach(ribbonActions, target);
+    public void DetachRibbonActions() => ContextRibbonActions.Detach(ribbonActions);
 
     private void Refresh()
     {
@@ -117,11 +85,12 @@ internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable
             .Reverse()
             .Select(item => new Row(RegressionApplication.Read(item)))
             .ToArray();
-        page = Math.Clamp(page, 0, Math.Max(0, (rows.Length - 1) / PageSize));
         status.Text = rows.Length == 0
             ? "Nenhuma regressão salva. Salve um ajuste pelo menu de contexto do resultado de Ajuste de regressão."
             : $"{rows.Length:N0} regressão(ões) no catálogo do projeto.";
-        ShowPage(page);
+        grid.ItemsSource = rows;
+        export.IsEnabled = rows.Length > 0;
+        UpdateActions();
     }
 
     private void SessionChanged()
@@ -131,29 +100,15 @@ internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable
         else Dispatcher.BeginInvoke(Refresh);
     }
 
-    private void ShowPage(int index)
-    {
-        int pageCount = Math.Max(1, (rows.Length + PageSize - 1) / PageSize);
-        page = Math.Clamp(index, 0, pageCount - 1);
-        grid.ItemsSource = rows.Skip(page * PageSize).Take(PageSize).ToArray();
-        int first = rows.Length == 0 ? 0 : page * PageSize + 1;
-        int last = Math.Min((page + 1) * PageSize, rows.Length);
-        pageCaption.Text = $"{first:N0}–{last:N0} de {rows.Length:N0}";
-        export.IsEnabled = rows.Length > 0;
-        previous.IsEnabled = page > 0;
-        next.IsEnabled = (page + 1) * PageSize < rows.Length;
-        UpdateActions();
-    }
-
     private async Task RemoveSelected()
     {
         var selected = grid.SelectedItems.OfType<Row>().ToArray();
         if (selected.Length == 0) return;
         string names = string.Join(", ", selected.Take(3).Select(row => row.Name));
         string suffix = selected.Length > 3 ? $" e mais {selected.Length - 3:N0}" : "";
-        if (!Ui.Confirm("Remover regressões salvas",
-            $"Remover {selected.Length:N0} regressão(ões) do catálogo e da ferramenta Aplicar regressões?\n\n{names}{suffix}",
-            "Remover", destructive: true)) return;
+        if (!Ui.Confirm("Excluir regressões salvas",
+            $"Excluir {selected.Length:N0} regressão(ões) do catálogo e da ferramenta Aplicar regressões?\n\n{names}{suffix}",
+            "Excluir", destructive: true)) return;
 
         var ids = selected.Select(row => row.Id).ToHashSet(StringComparer.Ordinal);
         var catalog = session.Meta.Arr(RegressionApplication.StorageKey);
@@ -170,7 +125,7 @@ internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable
         Refresh();
         status.Text = removed == 0
             ? "Nenhuma regressão selecionada foi encontrada no catálogo atual. Atualize a lista."
-            : $"{removed:N0} regressão(ões) removida(s) do catálogo em memória. Salve o projeto para persistir a alteração.";
+            : $"{removed:N0} regressão(ões) excluída(s) do catálogo em memória. Salve o projeto para persistir a alteração.";
         await Task.CompletedTask;
     }
 

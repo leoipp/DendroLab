@@ -114,12 +114,7 @@ public sealed class DirectInventorySummary : IDisposable
         levels = Levels.Where(l => config.At("processador.saidas").B(l, l != "arvore")).ToHashSet();
         temporary = Path.Combine(Path.GetDirectoryName(output)!, ".dendrolab-" + Guid.NewGuid().ToString("N") + ".tmp");
         writer = new CompactBankWriter(temporary);
-        if (levels.Contains("arvore")) trees = AddTable("arvore",[
-            "Talhão", "Parcela", "Lote", "Ano_Medicao", "Linha_Origem", "DAP", "H", "H_obs", "H_est", "AS", "Idade_anos", "Volume_m3",
-            "VTCC_m3", "VCCC_m3", "VTSC_m3", "VCSC_m3",
-            RegistryAgeFallback.FlagColumn, RegistryAgeFallback.DateColumn,
-            "Parcela_ID", "Contexto_ID", "Base_Origem", "Tipo_Inventario",
-        ], "DIRETO - ARVORES");
+        if (levels.Contains("arvore")) trees = AddTable("arvore", DirectOutputColumns.Headers("arvore"), "DIRETO - ARVORES");
     }
     public void Add(string stand, string plot, string lot, int year, long sourceRow, double age,
         double treeVolume, bool stem, double area, double effective, string inferred, string planted,

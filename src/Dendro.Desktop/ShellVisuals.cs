@@ -1,10 +1,15 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
+using System.Runtime.CompilerServices;
+using AvalonDock.Controls;
+using Microsoft.Windows.Shell;
 
 namespace Dendro.Desktop;
 
 public static class ShellVisuals
 {
+    private static readonly ConditionalWeakTable<LayoutAnchorablePaneControl, Style> PaneTabStyles = new();
     public sealed record RasterLegendInfo(Brush Ramp, string Minimum, string Maximum);
     public static readonly DependencyProperty RasterLegendProperty = DependencyProperty.RegisterAttached(
         "RasterLegend", typeof(RasterLegendInfo), typeof(ShellVisuals), new PropertyMetadata(null));
@@ -90,6 +95,55 @@ public static class ShellVisuals
                 var pane = (AvalonDock.Controls.LayoutAnchorablePaneControl)sender;
                 pane.Background = System.Windows.Media.Brushes.Transparent;
                 pane.BorderThickness = new Thickness(0);
+                if (pane.TryFindResource("StackedPaneStyle") is not Style stacked) return;
+                var tabStyleSetter = stacked.Setters.OfType<Setter>()
+                    .FirstOrDefault(setter => setter.Property == ItemsControl.ItemContainerStyleProperty);
+                if (tabStyleSetter?.Value is not Style tabStyle) return;
+                var applied = PaneTabStyles.GetValue(pane, control =>
+                {
+                    var combined = new Style(typeof(TabItem), control.ItemContainerStyle);
+                    foreach (var setter in tabStyle.Setters) combined.Setters.Add(setter);
+                    return combined;
+                });
+                if (!ReferenceEquals(pane.ItemContainerStyle, applied)) pane.ItemContainerStyle = applied;
+            }));
+        EventManager.RegisterClassHandler(typeof(AvalonDock.Controls.AnchorablePaneTabPanel),
+            FrameworkElement.LoadedEvent, new RoutedEventHandler((sender, args) =>
+            {
+                if (!ReferenceEquals(sender, args.OriginalSource)) return;
+                var tabs = (AvalonDock.Controls.AnchorablePaneTabPanel)sender;
+                var inset = new Thickness(4, 0, 4, 0);
+                if (tabs.Margin != inset) tabs.Margin = inset;
+            }));
+        EventManager.RegisterClassHandler(typeof(AvalonDock.Controls.LayoutAnchorableFloatingWindowControl),
+            FrameworkElement.LoadedEvent, new RoutedEventHandler((sender, args) =>
+            {
+                var window = (AvalonDock.Controls.LayoutAnchorableFloatingWindowControl)sender;
+                var chrome = WindowChrome.GetWindowChrome(window);
+                if (chrome != null)
+                {
+                    if (chrome.IsFrozen) chrome = (WindowChrome)chrome.Clone();
+                    chrome.CornerRadius = new CornerRadius(10);
+                    chrome.GlassFrameThickness = new Thickness(0);
+                    chrome.CaptionHeight = 32;
+                    chrome.ResizeBorderThickness = new Thickness(6);
+                    WindowChrome.SetWindowChrome(window, chrome);
+                }
+                window.Background = new SolidColorBrush(Color.FromRgb(234, 240, 245));
+                window.Icon = Application.Current.MainWindow?.Icon;
+                window.Foreground = new SolidColorBrush(Color.FromRgb(48, 74, 96));
+                window.FontFamily = new FontFamily("Segoe UI");
+                window.FontSize = 13;
+                var neutralBorder = new SolidColorBrush(Color.FromRgb(213, 223, 233));
+                window.BorderBrush = neutralBorder;
+                window.Resources[SystemColors.HighlightBrushKey] = neutralBorder;
+                if (Application.Current.TryFindResource("DendroFloatingAnchorableWindow") is Style style)
+                    window.Style = style;
+                window.ApplyTemplate();
+                if (window.Template?.FindName("FloatingPinButton", window) is UIElement pin)
+                    WindowChrome.SetIsHitTestVisibleInChrome(pin, true);
+                if (window.Template?.FindName("FloatingCloseButton", window) is UIElement close)
+                    WindowChrome.SetIsHitTestVisibleInChrome(close, true);
             }));
     }
 

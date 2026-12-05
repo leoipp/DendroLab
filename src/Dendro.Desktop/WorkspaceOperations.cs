@@ -63,6 +63,18 @@ internal static class WorkspaceOperations
             case "curve_activate":
                 ProjectModels.Activate(project!, index);
                 break;
+            case "curve_activate_many":
+                if (request["indices"] is not JsonArray selectedCurveIndices)
+                    throw new InvalidDataException("Selecione as versões que deseja tornar vigentes.");
+                ProjectModels.ActivateMany(project!, selectedCurveIndices
+                    .Select(node => (int)JsonExtensions.Number(node)));
+                break;
+            case "curve_deactivate_many":
+                if (request["indices"] is not JsonArray selectedCurveIndicesToDisable)
+                    throw new InvalidDataException("Selecione as versões que deseja desabilitar.");
+                ProjectModels.DeactivateMany(project!, selectedCurveIndicesToDisable
+                    .Select(node => (int)JsonExtensions.Number(node)));
+                break;
             case "model_remove":
                 ProjectModels.Remove(project!, index, false);
                 break;

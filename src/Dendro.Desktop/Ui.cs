@@ -143,7 +143,7 @@ internal static partial class Ui
     {
         var button = new Button
         {
-            Content = new CommandIcon { Kind = icon, Width = 18, Height = 18 },
+            Content = new CommandIcon { Kind = icon, Width = CommandIcon.ActionSize, Height = CommandIcon.ActionSize },
             Width = 32, Height = 30, MinWidth = 32, MinHeight = 30,
             Padding = new Thickness(5), Margin = new Thickness(2),
             ToolTip = label,
@@ -162,7 +162,7 @@ internal static partial class Ui
     {
         var button = new Button
         {
-            Content = new CommandIcon { Kind = icon, Width = 18, Height = 18 },
+            Content = new CommandIcon { Kind = icon, Width = CommandIcon.ActionSize, Height = CommandIcon.ActionSize },
             Width = 32, Height = 30, MinWidth = 32, MinHeight = 30,
             Padding = new Thickness(5), Margin = new Thickness(2),
             ToolTip = label,
@@ -273,7 +273,7 @@ internal static partial class Ui
                 ?? System.Windows.Automation.AutomationProperties.GetName(button)
                 ?? "Ação";
             button.ContentTemplate = null;
-            button.Content = new CommandIcon { Kind = ActionIcon(label), Width = 18, Height = 18 };
+            button.Content = new CommandIcon { Kind = ActionIcon(label), Width = CommandIcon.ActionSize, Height = CommandIcon.ActionSize };
             button.ToolTip = label;
             button.Width = 38;
             button.MinWidth = 38;
@@ -298,6 +298,8 @@ internal static partial class Ui
 
     private static CommandIconKind ActionIcon(string label)
     {
+        if (label.Contains("configura", StringComparison.OrdinalIgnoreCase))
+            return CommandIconKind.SaveSettings;
         if (label.StartsWith("cancel", StringComparison.OrdinalIgnoreCase))
             return CommandIconKind.ClearSelection;
         if (label.Contains("atualiz", StringComparison.OrdinalIgnoreCase)

@@ -220,12 +220,41 @@ public static class ProjectModels
 
     public static void Activate(JsonObject project, int index)
     {
+        ActivateMany(project, [index]);
+    }
+
+    public static void ActivateMany(JsonObject project, IEnumerable<int> indices)
+    {
         var models = project.Obj("curvas_crescimento").Arr("equacoes");
-        Index(models, index);
-        string id = models[index].S("codigo");
-        foreach (var model in models)
-            if (model.S("codigo") == id)
-                model!["vigente"] = ReferenceEquals(model, models[index]);
+        int[] selected = indices.Distinct().ToArray();
+        if (selected.Length == 0) throw new InvalidDataException("Selecione ao menos uma versão para torná-la vigente.");
+        foreach (int index in selected) Index(models, index);
+        string[] ids = selected.Select(index => models[index].S("codigo")).ToArray();
+        if (ids.Distinct(StringComparer.Ordinal).Count() != selected.Length)
+            throw new InvalidDataException("Selecione no máximo uma versão de cada ID para ativar várias versões ao mesmo tempo.");
+        var selectedById = selected.Select(index => (Id: models[index].S("codigo"), Index: index))
+            .ToDictionary(pair => pair.Id, pair => pair.Index, StringComparer.Ordinal);
+        for (int index = 0; index < models.Count; index++)
+        {
+            var model = models[index];
+            if (model is JsonObject row && selectedById.TryGetValue(row.S("codigo"), out int selectedIndex))
+                row["vigente"] = index == selectedIndex;
+        }
+    }
+
+    public static void DeactivateMany(JsonObject project, IEnumerable<int> indices)
+    {
+        var models = project.Obj("curvas_crescimento").Arr("equacoes");
+        int[] selected = indices.Distinct().ToArray();
+        if (selected.Length == 0)
+            throw new InvalidDataException("Selecione ao menos uma versão para desabilitar.");
+        foreach (int index in selected)
+        {
+            Index(models, index);
+            if (models[index] is not JsonObject row)
+                throw new InvalidDataException("Uma das versões selecionadas não está disponível no catálogo.");
+            row["vigente"] = false;
+        }
     }
 
     public static void Remove(JsonObject project, int index, bool growth)

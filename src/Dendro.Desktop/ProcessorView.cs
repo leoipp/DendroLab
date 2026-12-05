@@ -531,7 +531,7 @@ internal sealed class ProcessorView : DockPanel
                                 writer.Complete();
                             });
                             var browser = new TableBrowser(owner, new(diagnostics, title), readOnly: true,
-                                releaseSource: () => { if (File.Exists(diagnostics)) File.Delete(diagnostics); });
+                                releaseSource: () => { if (File.Exists(diagnostics)) File.Delete(diagnostics); }, useRibbonActions: true);
                             await browser.Load();
                             owner.Document((areaIssues ? "area-issues:" : "planting-issues:") + path, title + " · " + session.ContentName(path), browser);
                             openedDiagnostics = true;

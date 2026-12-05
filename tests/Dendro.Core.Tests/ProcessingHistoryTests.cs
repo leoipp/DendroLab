@@ -175,8 +175,9 @@ public class ProcessingHistoryTests : IDisposable
         await Task.WhenAll(Task.Run(() => ProcessingCatalog.Publish(project, [], bank, sa, a)), Task.Run(() => ProcessingCatalog.Publish(project, [], bank, sb, b)));
         Assert.Equal(2, ProcessingCatalog.Read(project).Arr("records").Count);
         Assert.True(CompactBankFile.Exists(Path.Combine(bank, "a.dlb"))); Assert.True(CompactBankFile.Exists(Path.Combine(bank, "b.dlb")));
-        var approved = ProcessingCatalog.ChangeStatus(project, [], a.S("id"), 0, "aprovado");
-        Assert.Throws<InvalidOperationException>(() => ProcessingCatalog.ChangeStatus(project, [], a.S("id"), 0, "em_analise"));
+        ProcessingCatalog.ChangeStatus(project, [], a.S("id"), 0, "em_revisao");
+        var approved = ProcessingCatalog.ChangeStatus(project, [], a.S("id"), 1, "aprovado");
+        Assert.Throws<InvalidOperationException>(() => ProcessingCatalog.ChangeStatus(project, [], a.S("id"), 0, "em_revisao"));
         Assert.Contains(approved.Arr("records"), r => r.S("id") == a.S("id") && r.B("current_approved"));
         Assert.NotEmpty(approved.Arr("records").First(r => r.S("id") == a.S("id")).S("approved_by"));
     }
@@ -205,6 +206,8 @@ public class ProcessingHistoryTests : IDisposable
         var original = ProcessingCatalog.NewRecord("input", "IFC", "lote");
         original["path"] = "conflict.dlb/original.dlb"; original["sheets"] = new JsonArray("Dados");
         ProcessingCatalog.Publish(project, [], bank, Stage("original"), original);
+        ProcessingCatalog.ChangeStatus(project, [], original.S("id"), 0, "em_revisao");
+        original = ProcessingCatalog.Read(project).Arr("records").OfType<JsonObject>().Single(r => r.S("id") == original.S("id"));
         var a = ProcessingCatalog.NewRecord("input", "IFC", "lote", original, 2);
         var b = ProcessingCatalog.NewRecord("input", "IFC", "lote", original, 2);
         a["path"] = "conflict.dlb/a.dlb"; b["path"] = "conflict.dlb/b.dlb";
@@ -220,13 +223,13 @@ public class ProcessingHistoryTests : IDisposable
         var catalog = ProcessingCatalog.Read(project); Assert.Equal(2, catalog.Arr("records").Count);
         using (var reader = new CompactBankReader(bank))
             Assert.Equal(2, reader.Catalog.Tables.Count(table => table.Dataset is "original.dlb" or "a.dlb" or "b.dlb"));
-        ProcessingCatalog.ChangeStatus(project, [], original.S("id"), 0, "aprovado");
-        ProcessingHistory.ExportApproved(project, [], original.S("id"), ["Dados"], Path.Combine(folder, "original-aprovado.xlsx"));
         var second = catalog.Arr("records").Single(r => r.N("number") == 2);
-        catalog = ProcessingCatalog.ChangeStatus(project, [], second.S("id"), 0, "aprovado");
+        catalog = ProcessingCatalog.ChangeStatus(project, [], second.S("id"), 0, "em_revisao");
+        catalog = ProcessingCatalog.ChangeStatus(project, [], second.S("id"), 1, "aprovado");
         var old = catalog.Arr("records").Single(r => r.S("id") == original.S("id"));
-        Assert.Equal("aprovado", old.S("status")); Assert.False(old.B("current_approved"));
-        Assert.Equal(3, old!.AsObject().Arr("audit").Count);
+        Assert.Equal("em_revisao", old.S("status")); Assert.False(old.B("current_approved"));
+        Assert.Equal(2, old!.AsObject().Arr("audit").Count);
+        Assert.True(catalog.Arr("records").OfType<JsonObject>().Single(r => r.S("id") == second.S("id")).B("current_approved"));
         Assert.Throws<InvalidOperationException>(() => ProcessingHistory.ExportApproved(project, [], original.S("id"), ["Dados"], Path.Combine(folder, "proibido.xlsx")));
     }
 }

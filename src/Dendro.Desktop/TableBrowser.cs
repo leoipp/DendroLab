@@ -12,7 +12,7 @@ using Dendro.Core.Tabular;
 namespace Dendro.Desktop;
 
 /// <summary>Bounded table preview; database pages use the row index.</summary>
-internal sealed class TableBrowser : DockPanel, IDisposable
+internal sealed class TableBrowser : DockPanel, IDisposable, IContextRibbonActions
 {
     private sealed record Clause(TableFilter Filter, string Label);
     private static readonly (string Label, FilterOperator Operator)[] Operators = [
@@ -60,6 +60,9 @@ internal sealed class TableBrowser : DockPanel, IDisposable
     private readonly TableSource source;
     private readonly string? exportReference;
     private readonly bool readOnly;
+    private readonly bool useRibbonActions;
+    public bool UseRibbonActions => useRibbonActions;
+    public string RibbonTabHeader => "Tabela";
     private Action? releaseSource;
     private readonly ContentControl grid = new();
     private readonly TextBlock caption = Ui.Text("");
@@ -69,12 +72,13 @@ internal sealed class TableBrowser : DockPanel, IDisposable
     internal long Offset { get; private set; }
     internal long Total { get; private set; }
 
-    public TableBrowser(MainWindow owner, TableSource source, string? exportReference = null, bool readOnly = false, Action? releaseSource = null, bool selectionOnly = false)
+    public TableBrowser(MainWindow owner, TableSource source, string? exportReference = null, bool readOnly = false, Action? releaseSource = null, bool selectionOnly = false, bool useRibbonActions = false)
     {
         this.owner = owner;
         this.source = source;
         this.exportReference = exportReference;
         this.readOnly = readOnly; this.releaseSource = releaseSource;
+        this.useRibbonActions = useRibbonActions;
         Background = Brushes.White;
         ToolTip = "Use Filtrar para definir condições. Clique no cabeçalho para ordenar; o botão direito oferece formatos e ações de coluna.";
         bar = new StackPanel
@@ -94,9 +98,14 @@ internal sealed class TableBrowser : DockPanel, IDisposable
         );
         foreach (var button in new[] { previous, next })
         {
-            button.Width = button.MinWidth = 32;
-            button.Height = button.MinHeight = 30;
-            button.Padding = new Thickness(5);
+            if (button.Content is CommandIcon icon)
+            {
+                icon.Width = CommandIcon.CompactSize;
+                icon.Height = CommandIcon.CompactSize;
+            }
+            button.Width = button.MinWidth = 26;
+            button.Height = button.MinHeight = 24;
+            button.Padding = new Thickness(3);
             button.Margin = new Thickness(1);
         }
         caption.Margin = new Thickness(6, 3, 6, 3);
@@ -108,14 +117,13 @@ internal sealed class TableBrowser : DockPanel, IDisposable
         deleteSelected = Ui.IconButton("Excluir selecionadas…", CommandIconKind.Remove, () => { _ = owner.Execute(async () => { await DeleteRows(false); UpdateDeleteButtons(); }); });
         deleteFiltered = Ui.IconButton("Excluir filtradas…", CommandIconKind.Remove, () => { _ = owner.Execute(async () => { await DeleteRows(true); UpdateDeleteButtons(); }); });
         filterAction = TableAction("Filtrar…", () => ShowFilterDialog());
-        bar.Children.Add(filterAction);
-        bar.Children.Add(TableAction("Gerar coluna…", () => { _ = owner.Execute(async () =>
+        var generateColumnAction = TableAction("Gerar coluna…", () => { _ = owner.Execute(async () =>
         {
             string path = exportReference ?? owner.Session.ProjectReference(source.Path);
             owner.Session.SetExcel(path, source.Table, source.HeaderRow);
             await owner.OpenTableTool(false, path, true);
-        }); }));
-        bar.Children.Add(TableAction("Seleção ▾", () =>
+        }); });
+        var selectionAction = TableAction("Seleção ▾", () =>
         {
             var menu = new ContextMenu();
             void Item(string text, Action action)
@@ -133,13 +141,13 @@ internal sealed class TableBrowser : DockPanel, IDisposable
             });
             Item("Limpar seleção", () => { if (grid.Content is DataGrid table) table.UnselectAll(); });
             menu.IsOpen = true;
-        }));
-        bar.Children.Add(TableAction("Copiar", () =>
+        });
+        var copyAction = TableAction("Copiar", () =>
         {
             if (grid.Content is not DataGrid table) return;
             table.ClipboardCopyMode = DataGridClipboardCopyMode.IncludeHeader;
             ApplicationCommands.Copy.Execute(null, table);
-        }));
+        });
         var deleteMenu = TableAction("Excluir ▾", () =>
         {
             UpdateDeleteButtons();
@@ -151,10 +159,37 @@ internal sealed class TableBrowser : DockPanel, IDisposable
             menu.Items.Add(selected); menu.Items.Add(matching); menu.IsOpen = true;
         });
         deleteMenu.IsEnabled = CanEdit;
-        if (!selectionOnly) bar.Children.Add(deleteMenu);
+        deleteMenu.ToolTip = CanEdit
+            ? "Excluir as linhas selecionadas nesta página ou todas as linhas do filtro."
+            : "A exclusão requer uma tabela DLB editável no banco do projeto.";
         export = TableAction("Exportar…", () => { _ = owner.Execute(Export); });
-        bar.Children.Add(export);
-        bar.Children.Add(TableAction("Atualizar", () => { _ = owner.Execute(() => ApplyFilters(clauses.ToArray())); }));
+        export.ToolTip = "Exportar a tabela completa ou o resultado filtrado.";
+        var refreshAction = TableAction("Atualizar", () => { _ = owner.Execute(() => ApplyFilters(clauses.ToArray())); });
+        if (useRibbonActions)
+        {
+            bar.Children.Add(RibbonActionGroup("Dados", filterAction, generateColumnAction));
+            bar.Children.Add(RibbonSeparator());
+            bar.Children.Add(RibbonActionGroup("Seleção", selectionAction, copyAction));
+            if (!selectionOnly)
+            {
+                bar.Children.Add(RibbonSeparator());
+                bar.Children.Add(RibbonActionGroup("Edição", deleteMenu));
+            }
+            bar.Children.Add(RibbonSeparator());
+            bar.Children.Add(RibbonActionGroup("Exportação", export));
+            bar.Children.Add(RibbonSeparator());
+            bar.Children.Add(RibbonActionGroup("Tabela", refreshAction));
+        }
+        else
+        {
+            bar.Children.Add(filterAction);
+            bar.Children.Add(generateColumnAction);
+            bar.Children.Add(selectionAction);
+            bar.Children.Add(copyAction);
+            if (!selectionOnly) bar.Children.Add(deleteMenu);
+            bar.Children.Add(export);
+            bar.Children.Add(refreshAction);
+        }
         var footer = new DockPanel { Margin = new Thickness(8, 2, 8, 2) };
         DockPanel.SetDock(navigation, Dock.Right);
         footer.Children.Add(navigation);
@@ -162,23 +197,39 @@ internal sealed class TableBrowser : DockPanel, IDisposable
         footer.Children.Add(selectionCaption);
         SetDock(footer, Dock.Bottom);
         Children.Add(footer);
-        var toolbar = new DockPanel { Margin = new Thickness(4, 1, 4, 3), LastChildFill = true };
-
-        toolbar.Children.Add(new ScrollViewer
+        if (!useRibbonActions)
         {
-            Content = bar,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            CanContentScroll = false,
-        });
-        SetDock(toolbar, Dock.Top);
-        Children.Add(toolbar);
+            var toolbar = new DockPanel { Margin = new Thickness(4, 1, 4, 3), LastChildFill = true };
+            toolbar.Children.Add(new ScrollViewer
+            {
+                Content = bar,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                CanContentScroll = false,
+            });
+            SetDock(toolbar, Dock.Top);
+            Children.Add(toolbar);
+        }
         Children.Add(grid);
     }
 
     internal void AddToolbarAction(UIElement action)
     {
         bar.Children.Add(action);
+    }
+
+    public void AttachRibbonActions(Panel target)
+    {
+        DetachRibbonActions();
+        target.Children.Add(bar);
+    }
+
+    public void DetachRibbonActions()
+    {
+        if (bar.Parent is Panel panel)
+            panel.Children.Remove(bar);
+        else if (bar.Parent is ContentControl content && ReferenceEquals(content.Content, bar))
+            content.Content = null;
     }
 
     private Task AddFilter(string column, ComboBox filterOperator, TextBox filterValue)
@@ -189,30 +240,76 @@ internal sealed class TableBrowser : DockPanel, IDisposable
         return ApplyFilters(clauses.Append(new Clause(filter, label)).ToArray());
     }
 
-    private static Button TableAction(string label, Action action)
+    private Button TableAction(string label, Action action)
     {
         var button = Ui.Button(label, action);
         SetTableActionContent(button, label);
-        button.MinWidth = 0; button.Height = button.MinHeight = 28;
-        button.Padding = new Thickness(8, 2, 8, 2); button.Margin = new Thickness(1);
+        if (useRibbonActions)
+        {
+            if (owner.TryFindResource("RibbonCommand") is Style style) button.Style = style;
+            button.MinWidth = 94;
+            button.MinHeight = 64;
+            button.Padding = new Thickness(8, 4, 8, 4);
+            button.Margin = new Thickness(3);
+            button.HorizontalAlignment = HorizontalAlignment.Center;
+        }
+        else
+        {
+            button.MinWidth = 0; button.Height = button.MinHeight = 28;
+            button.Padding = new Thickness(8, 2, 8, 2); button.Margin = new Thickness(1);
+        }
+        button.ToolTip = label;
+        System.Windows.Automation.AutomationProperties.SetName(button, label);
+        ToolTipService.SetShowOnDisabled(button, true);
         return button;
     }
 
-    private static void SetTableActionContent(Button button, string label)
+    private void SetTableActionContent(Button button, string label)
     {
-        var kind = label.StartsWith("Filtrar") ? CommandIconKind.Filter
+        var kind = TableActionIcon(label);
+        button.ToolTip = label;
+        System.Windows.Automation.AutomationProperties.SetName(button, label);
+        if (useRibbonActions)
+        {
+            button.Content = label;
+            button.Tag = kind;
+            return;
+        }
+
+        var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        content.Children.Add(new CommandIcon { Kind = kind, Width = CommandIcon.MenuSize, Height = CommandIcon.MenuSize, Margin = new Thickness(0, 0, 5, 0) });
+        content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+        button.Content = content;
+    }
+
+    private static CommandIconKind TableActionIcon(string label) => label.StartsWith("Filtrar") ? CommandIconKind.Filter
             : label.StartsWith("Gerar") ? CommandIconKind.CalculateColumn
             : label.StartsWith("Seleção") ? CommandIconKind.SelectRows
             : label.StartsWith("Copiar") ? CommandIconKind.Copy
             : label.StartsWith("Excluir") ? CommandIconKind.Remove
             : label.StartsWith("Exportar") ? CommandIconKind.Export
             : CommandIconKind.Updates;
-        var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        content.Children.Add(new CommandIcon { Kind = kind, Width = 16, Height = 16, Margin = new Thickness(0, 0, 5, 0) });
-        content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-        button.Content = content;
-        System.Windows.Automation.AutomationProperties.SetName(button, label);
+
+    private StackPanel RibbonActionGroup(string label, params UIElement[] actions)
+    {
+        var group = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 2, 0) };
+        var buttons = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+        foreach (var action in actions) buttons.Children.Add(action);
+        group.Children.Add(buttons);
+        var caption = new TextBlock { Text = label };
+        if (owner.TryFindResource("RibbonGroupLabel") is Style style) caption.Style = style;
+        group.Children.Add(caption);
+        return group;
     }
+
+    private static Border RibbonSeparator() => new()
+    {
+        Width = 1,
+        Height = 78,
+        Margin = new Thickness(6, 3, 6, 0),
+        Background = new SolidColorBrush(Color.FromRgb(229, 235, 241)),
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
     private void ShowFilterDialog(string? initialColumn = null)
     {
@@ -536,5 +633,5 @@ internal sealed class TableBrowser : DockPanel, IDisposable
         owner.Session.Touch();
     }
 
-    public void Dispose() { filtered?.Dispose(); filtered = null; releaseSource?.Invoke(); releaseSource = null; }
+    public void Dispose() { DetachRibbonActions(); filtered?.Dispose(); filtered = null; releaseSource?.Invoke(); releaseSource = null; }
 }

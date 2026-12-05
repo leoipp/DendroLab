@@ -82,7 +82,7 @@ public static class GrowthComparison
 
     private static Func<double, double> Predictor(GrowthCurve curve)
     {
-        if (curve.AgeUnit is not ("anos" or "meses") || curve.Coefficients.Length is < 1 or > 4 ||
+        if (curve.AgeUnit is not ("anos" or "meses") || curve.Coefficients.Length is < 1 or > RegressionEngine.MaximumParameters ||
             curve.Coefficients.Any(v => !double.IsFinite(v)) || !double.IsFinite(curve.AgeFactor) || curve.AgeFactor <= 0)
             throw new InvalidDataException("Confira unidades de idade, fator e coeficientes das curvas.");
         var formula = new Formula(curve.Formula, new[] { "x", "x1", "t", curve.AgeSymbol }.Concat(curve.FixedInputs?.Keys ?? [])

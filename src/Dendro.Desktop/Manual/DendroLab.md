@@ -162,7 +162,7 @@ Gráficos salvos registram a origem e a configuração no projeto. A geração e
 ### Entradas e execução
 Parta de um gráfico, escolha a família da equação e mapeie Y e os preditores. Ajustes podem usar mais de um preditor conforme a família. Confira o número de coeficientes, as condições de domínio e as observações selecionadas.
 ### Como ocorre o ajuste
-O DendroLab usa os pontos mantidos no gráfico e tenta encontrar os coeficientes (`b0` a `b3`) que minimizam a soma dos quadrados dos resíduos, isto é, das diferenças entre Y observado e Y previsto pela equação. Linhas excluídas no gráfico não entram no ajuste. Linhas sem valores numéricos válidos nos eixos ou preditores necessários, e avaliações que geram valores indefinidos, não podem contribuir para aquele modelo. **N** informa quantos pares foram usados; confira esse número ao comparar modelos.
+O DendroLab usa os pontos mantidos no gráfico e tenta encontrar os até oito coeficientes (`b0` a `b7`) que minimizam a soma dos quadrados dos resíduos, isto é, das diferenças entre Y observado e Y previsto pela equação. Linhas excluídas no gráfico não entram no ajuste. Linhas sem valores numéricos válidos nos eixos ou preditores necessários, e avaliações que geram valores indefinidos, não podem contribuir para aquele modelo. **N** informa quantos pares foram usados; confira esse número ao comparar modelos.
 
 Modelos polinomiais são calculados por decomposição QR. Os demais modelos não lineares usam Levenberg–Marquardt, um método iterativo: calcula como pequenas mudanças em cada coeficiente alteram as previsões, propõe uma atualização e a mantém quando reduz o erro. O amortecimento e o reescalonamento dos coeficientes ajudam quando os parâmetros têm escalas diferentes. O motor testa diferentes valores iniciais e, quando reconhece que um modelo mais simples está contido em outro, também tenta iniciar pelo ajuste simples. Cada tentativa tem um limite de iterações; portanto, convergir significa que uma condição numérica de parada foi atingida, não que se provou encontrar o melhor ajuste possível.
 
@@ -179,7 +179,7 @@ Transformações logarítmicas e expressões não lineares têm restrições: lo
 - **R²** compara a soma dos quadrados dos resíduos com a variação de Y em torno da média. Mais perto de 1 indica maior aderência dentro dos dados ajustados; pode ser negativo quando o modelo é pior que prever a média.
 - **RMSE** é a raiz do erro quadrático médio, na mesma unidade de Y. Menor é melhor ao comparar modelos na mesma resposta e nas mesmas observações; grandes erros pesam mais.
 - **AIC** e **BIC** combinam erro e penalização pela quantidade de coeficientes. Em geral, menor é preferível ao comparar modelos para a mesma resposta e a mesma amostra. Não são prova de validade externa.
-- **N** é o número de observações usadas; **b0**, **b1**, **b2** e **b3** são os coeficientes estimados. Seu significado depende da fórmula e das unidades de cada preditor.
+- **N** é o número de observações usadas; `b0` a `b7`, quando usados, são os coeficientes estimados. Seu significado depende da fórmula e das unidades de cada preditor.
 
 Um R² elevado ou o rótulo **CONVERGENTE** não prova independência dos erros, ausência de viés ou capacidade de extrapolar. Examine o gráfico de dispersão e os resíduos por idade, tamanho e grupo; observe se o erro aumenta com a idade ou muda de padrão. Quando possível, avalie a predição em dados que não participaram do ajuste. Não escolha um modelo apenas pela aparência da curva ou por uma métrica isolada.
 ### Salvar e reutilizar

@@ -2,11 +2,13 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using AvalonDock.Layout;
 
 namespace Dendro.Desktop;
 
 public partial class MainWindow
 {
+    private IContextRibbonActions? activeContextRibbon;
     internal bool RibbonPinned { get; private set; } = true;
     internal bool RibbonExpanded => Ribbon.Height > 40;
 
@@ -22,6 +24,30 @@ public partial class MainWindow
     }
 
     internal void SetRibbonExpanded(bool expanded) => Ribbon.Height = RibbonPinned || expanded ? 140 : 40;
+
+    private void UpdateTableRibbon(LayoutDocument? document, bool selectTableTab = false)
+    {
+        var provider = document?.Content as IContextRibbonActions;
+        if (!ReferenceEquals(provider, activeContextRibbon))
+        {
+            activeContextRibbon?.DetachRibbonActions();
+            activeContextRibbon = provider;
+            TableRibbonActions.Children.Clear();
+            if (provider?.UseRibbonActions == true)
+                provider.AttachRibbonActions(TableRibbonActions);
+        }
+
+        TableRibbonTab.Visibility = provider?.UseRibbonActions == true ? Visibility.Visible : Visibility.Collapsed;
+        if (provider?.UseRibbonActions == true)
+        {
+            TableRibbonTab.Header = provider.RibbonTabHeader;
+            if (selectTableTab) Ribbon.SelectedItem = TableRibbonTab;
+        }
+        else if (ReferenceEquals(Ribbon.SelectedItem, TableRibbonTab))
+        {
+            Ribbon.SelectedIndex = 0;
+        }
+    }
 
     private void RibbonPinClick(object sender, RoutedEventArgs e) => SetRibbonPinned(!RibbonPinned);
     private void RibbonMouseLeave(object sender, MouseEventArgs e)

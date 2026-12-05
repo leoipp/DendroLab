@@ -96,7 +96,7 @@ internal sealed class VectorAttributeTable : DockPanel
     private static Button CommandButton(string label, CommandIconKind icon, Action action)
     {
         var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        content.Children.Add(new CommandIcon { Kind = icon, Width = 15, Height = 15, Margin = new Thickness(0, 0, 5, 0) });
+        content.Children.Add(new CommandIcon { Kind = icon, Width = CommandIcon.MenuSize, Height = CommandIcon.MenuSize, Margin = new Thickness(0, 0, 5, 0) });
         content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
         var button = new Button { Content = content, Padding = new Thickness(7, 4, 7, 4), Margin = new Thickness(2), MinHeight = 29, ToolTip = label };
         button.Click += (_, _) =>

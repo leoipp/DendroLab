@@ -1,4 +1,5 @@
-﻿using System.Text.Json.Nodes;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -37,7 +38,7 @@ internal sealed class RegressionCatalogView : ScrollViewer
         var panel = Ui.Form();
         Content = panel;
         panel.Children.Add(Ui.Text("Modelos de regressão", 22));
-        Ui.AddHelp(panel, "Catálogo deste projeto. 1P, 2P e 3P indicam a quantidade de variáveis explicativas; b0 a b3 são os coeficientes a ajustar.");
+        Ui.AddHelp(panel, "Catálogo deste projeto. 1P, 2P e 3P indicam a quantidade de variáveis explicativas; use b0 a b7 conforme a fórmula.");
         for (int i = 0; i < 3; i++)
         {
             var grid = new DataGrid
@@ -108,7 +109,7 @@ internal sealed class RegressionCatalogView : ScrollViewer
         panel.Children.Add(groups);
         var actions = new WrapPanel();
         actions.Children.Add(Ui.Button("Novo modelo", New));
-        actions.Children.Add(Ui.Button("Salvar modelo", SaveCurrent));
+        actions.Children.Add(Ui.Button("Salvar modelo", () => SaveCurrent()));
         actions.Children.Add(
             Ui.Button(
                 "Excluir modelo",
@@ -141,13 +142,25 @@ internal sealed class RegressionCatalogView : ScrollViewer
         names.Children.Add(namePanel);
         panel.Children.Add(names);
         Ui.Field(panel, "Fórmula", formula);
-        Ui.Field(panel, "Número de coeficientes (1 a 4)", coefficients);
-        foreach (var field in new[] { id, name, formula, coefficients })
+        Ui.Field(panel, $"Número de coeficientes (1 a {RegressionCatalog.MaximumCoefficients})", coefficients);
+        foreach (var field in new[] { id, name, coefficients })
             field.TextChanged += (_, _) =>
             {
                 if (!loading)
                     draft = true;
             };
+        formula.TextChanged += (_, _) =>
+        {
+            if (loading)
+                return;
+            int inferred = Regex.Matches(formula.Text, @"(?<![A-Za-z0-9_])b([0-7])(?![A-Za-z0-9_])")
+                .Select(match => int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) + 1)
+                .DefaultIfEmpty(0)
+                .Max();
+            if (inferred > 0)
+                coefficients.Text = inferred.ToString();
+            draft = true;
+        };
         groups.SelectionChanged += (_, e) =>
         {
             if (ReferenceEquals(e.Source, groups) && !loading)
@@ -155,7 +168,7 @@ internal sealed class RegressionCatalogView : ScrollViewer
                 try
                 {
                     if (draft)
-                        SaveCurrent();
+                        SaveCurrent(false);
                     New();
                 }
                 catch (Exception ex)
@@ -215,8 +228,8 @@ internal sealed class RegressionCatalogView : ScrollViewer
             "b0" + string.Concat(Enumerable.Range(1, Predictors).Select(i => $"+b{i}*x{i}"));
         hint.Text =
             Predictors == 1
-                ? "1P: use x1 (ou x/t) e b0 a b3."
-                : $"{Predictors}P: use {string.Join(", ", Enumerable.Range(1, Predictors).Select(i => "x" + i))} e b0 a b3.";
+                ? "1P: use x1 (ou x/t) e b0 a b7 conforme a fórmula."
+                : $"{Predictors}P: use {string.Join(", ", Enumerable.Range(1, Predictors).Select(i => "x" + i))} e b0 a b7 conforme a fórmula.";
         foreach (var grid in grids)
             grid.SelectedItem = null;
         draft = false;
@@ -236,9 +249,12 @@ internal sealed class RegressionCatalogView : ScrollViewer
         loading = false;
     }
 
-    private void SaveCurrent()
+    private void SaveCurrent(bool focusCategory = true)
     {
-        int predictors = draftPredictors;
+        int predictors = Regex.Matches(formula.Text, @"(?<![A-Za-z0-9_])x([1-3])(?![A-Za-z0-9_])")
+            .Select(match => int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture))
+            .DefaultIfEmpty(1)
+            .Max();
         var model = new JsonObject
         {
             ["id"] = id.Text.Trim(),
@@ -261,6 +277,12 @@ internal sealed class RegressionCatalogView : ScrollViewer
         else
             Models.Add(model);
         changed?.Invoke();
+        if (focusCategory && groups.SelectedIndex != predictors - 1)
+        {
+            loading = true;
+            groups.SelectedIndex = predictors - 1;
+            loading = false;
+        }
         Refresh();
         Load(model);
     }

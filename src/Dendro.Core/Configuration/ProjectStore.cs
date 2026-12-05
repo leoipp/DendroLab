@@ -425,6 +425,22 @@ public static class ProjectStore
                     )
                 )
                     throw new InvalidDataException("Limite de eixo inválido.");
+            foreach (string key in new[] { "filter_x_min", "filter_x_max", "filter_y_min", "filter_y_max" })
+                if (
+                    chart?[key] is { } value
+                    && (
+                        value.GetValueKind() != JsonValueKind.Number
+                        || !double.IsFinite(JsonExtensions.Number(value))
+                    )
+                )
+                    throw new InvalidDataException("Limite de filtro X/Y inválido.");
+            foreach (string axis in new[] { "x", "y" })
+                if (
+                    chart?["filter_" + axis + "_min"] is not null
+                    && chart["filter_" + axis + "_max"] is not null
+                    && chart.N("filter_" + axis + "_min") >= chart.N("filter_" + axis + "_max")
+                )
+                    throw new InvalidDataException("O mínimo do filtro deve ser menor que o máximo.");
             foreach (string axis in new[] { "x", "y" })
                 if (
                     chart?[axis + "min"] is not null

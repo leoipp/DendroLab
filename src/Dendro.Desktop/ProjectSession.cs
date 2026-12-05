@@ -90,15 +90,32 @@ internal sealed partial class ProjectSession : INotifyPropertyChanged
         Replace(r["project"]!.AsObject());
     }
 
-    public string Resolve(string path) =>
-        Path.IsPathRooted(path)
-            ? path
-            : Path.GetFullPath(
-                path,
-                string.IsNullOrEmpty(FilePath)
-                    ? Environment.CurrentDirectory
-                    : Path.GetDirectoryName(FilePath)!
-            );
+    public string Resolve(string path)
+    {
+        if (Path.IsPathRooted(path)) return path;
+        string directory = string.IsNullOrEmpty(FilePath)
+            ? Environment.CurrentDirectory
+            : Path.GetDirectoryName(FilePath)!;
+        if (FilePath.Length > 0)
+        {
+            string database = Meta.S("database_path");
+            if (database.Length > 0 && !Path.IsPathRooted(database)
+                && Path.GetExtension(database).Equals(".dlb", StringComparison.OrdinalIgnoreCase))
+            {
+                string storedBank = Path.GetFullPath(database, directory);
+                string currentProject = Path.GetFullPath(FilePath);
+                if (!string.Equals(storedBank, currentProject, StringComparison.OrdinalIgnoreCase)
+                    && !File.Exists(storedBank))
+                {
+                    if (string.Equals(path, database, StringComparison.OrdinalIgnoreCase)) return currentProject;
+                    if (path.StartsWith(database + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                        || path.StartsWith(database + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                        return Path.GetFullPath(currentProject + path[database.Length..], directory);
+                }
+            }
+        }
+        return Path.GetFullPath(path, directory);
+    }
 
     public IEnumerable<string> Files => Meta.Arr("files").Select(f => f!.GetValue<string>());
 

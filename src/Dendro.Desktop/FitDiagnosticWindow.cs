@@ -22,7 +22,7 @@ internal static class FitDiagnosticWindow
             {
                 using var cursor = new TableCursor(new(session.Resolve(chart.S("path")), chart.S("sheet"), (int)chart.N("header_row", 1)));
                 var points = new RegressionEngine().Generate(cursor.Columns, cursor.Rows(), chart).Points;
-                var formula = new Formula(fit.S("formula"), ["x", "x1", "x2", "x3", "t", "b0", "b1", "b2", "b3"]);
+                var formula = new Formula(fit.S("formula"), Enumerable.Range(0, (int)fit.N("parameters")).Select(i => "b" + i).Concat(["x", "x1", "x2", "x3", "t"]));
                 string objective = fit.S("objective_id", "ols");
                 double pExponent = fit.N("weight_exponent", 1);
                 double scale = objective == "projection"

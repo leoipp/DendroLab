@@ -419,8 +419,8 @@ internal sealed class RegressionApplicationView : ToolFormView
             .DefaultIfEmpty(0).Max();
         if (equation["coefficients"] is JsonArray savedCoefficients)
             coefficientCount = Math.Max(coefficientCount, savedCoefficients.Count);
-        if (coefficientCount is < 1 or > 4)
-            throw new InvalidDataException("A equação precisa usar de um a quatro coeficientes para esta ferramenta.");
+        if (coefficientCount is < 1 or > RegressionEngine.MaximumParameters)
+            throw new InvalidDataException($"A equação precisa usar de um a {RegressionEngine.MaximumParameters} coeficientes para esta ferramenta.");
         var coefficients = equation["coefficients"] is JsonArray values
             ? values.Select(value => JsonExtensions.Number(value)).ToArray()
             : Enumerable.Range(0, coefficientCount).Select(index => equation["b" + index] == null

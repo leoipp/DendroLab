@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using Dendro.Core.Configuration;
+using Dendro.Core.Regression;
 using Dendro.Core.Statistics;
 
 namespace Dendro.Desktop;
@@ -383,7 +384,8 @@ internal sealed class GrowthValidationView : ToolFormView
                         name,
                         ModelDefinition.FormulaText(model, true),
                         Enumerable
-                            .Range(0, model.ContainsKey("b3") ? 4 : 3)
+                            .Range(0, RegressionEngine.MaximumParameters)
+                            .Where(i => model["b" + i] is not null)
                             .Select(i => model.N("b" + i))
                             .ToArray(),
                         unit,

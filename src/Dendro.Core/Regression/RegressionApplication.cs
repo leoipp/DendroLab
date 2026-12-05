@@ -37,13 +37,13 @@ public static class RegressionApplication
     public static bool CanSave(JsonObject fit) =>
         fit.B("converged")
         && fit.N("predictor_count", 1) is >= 1 and <= 3
-        && fit.N("parameters") is >= 1 and <= 4
+        && fit.N("parameters") is >= 1 and <= RegressionEngine.MaximumParameters
         && !string.IsNullOrWhiteSpace(fit.S("formula"));
 
     public static SavedRegressionModel FromFit(JsonObject chart, JsonObject fit, string name, string? id = null)
     {
         if (!CanSave(fit))
-            throw new InvalidDataException("Salve apenas um ajuste convergido com 1 a 3 variáveis e 1 a 4 coeficientes.");
+            throw new InvalidDataException($"Salve apenas um ajuste convergido com 1 a 3 variáveis e 1 a {RegressionEngine.MaximumParameters} coeficientes.");
         int predictors = (int)fit.N("predictor_count", 1);
         int coefficientCount = (int)fit.N("parameters");
         var coefficients = Enumerable.Range(0, coefficientCount).Select(i => fit.N("b" + i, double.NaN)).ToArray();
@@ -96,7 +96,7 @@ public static class RegressionApplication
     public static void Validate(SavedRegressionModel model)
     {
         if (model.Id.Length is < 1 or > 64 || model.Name.Trim().Length is < 1 or > 120
-            || model.Predictors is < 1 or > 3 || model.Coefficients.Length is < 1 or > 4
+            || model.Predictors is < 1 or > 3 || model.Coefficients.Length is < 1 or > RegressionEngine.MaximumParameters
             || model.Coefficients.Any(v => !double.IsFinite(v))
             || model.SourcePredictors.Length != model.Predictors)
             throw new InvalidDataException("A regressão salva tem identificação, preditores ou coeficientes inválidos.");

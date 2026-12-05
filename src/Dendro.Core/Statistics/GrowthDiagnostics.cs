@@ -52,7 +52,7 @@ public static class GrowthDiagnostics
             );
         if (
             curve.AgeUnit is not ("anos" or "meses")
-            || curve.Coefficients.Length is < 1 or > 4
+            || curve.Coefficients.Length is < 1 or > RegressionEngine.MaximumParameters
             || curve.Coefficients.Any(c => !double.IsFinite(c))
             || !double.IsFinite(curve.AgeFactor)
             || curve.AgeFactor <= 0

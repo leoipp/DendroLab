@@ -6,7 +6,7 @@ using System.Windows.Controls;
 
 namespace Dendro.Desktop;
 
-internal sealed class ModelsView : DockPanel
+internal sealed class ModelsView : DockPanel, IContextRibbonActions
 {
     private readonly MainWindow owner;
     private readonly ProjectSession session;
@@ -17,7 +17,11 @@ internal sealed class ModelsView : DockPanel
     private readonly Button removeButton;
     private readonly Button? inverseButton;
     private readonly Button? activateButton;
+    private readonly Button? deactivateButton;
     private readonly Button? editVersionButton;
+    private readonly StackPanel ribbonActions = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    public bool UseRibbonActions => growth;
+    public string RibbonTabHeader => "Tabela";
     private JsonArray Rows =>
         growth
             ? session.Data!.Obj("curvas_crescimento").Arr("equacoes")
@@ -37,22 +41,25 @@ internal sealed class ModelsView : DockPanel
         {
             if (args.PropertyName == "__source_index") args.Cancel = true;
         };
+        Button Action(string label, CommandIconKind icon, Action click) => growth
+            ? ContextRibbonActions.Action(owner, label, icon, click)
+            : Ui.IconButton(label, icon, click);
         var bar = new WrapPanel
         {
             Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        bar.Children.Add(Ui.IconButton("Novo modelo", CommandIconKind.New, () =>
+        var newButton = Action("Novo modelo", CommandIconKind.New, () =>
         {
             _ = owner.Execute(() => Edit(-1));
-        }));
-        editButton = Ui.IconButton("Editar modelo selecionado", CommandIconKind.Rename, () =>
+        });
+        editButton = Action("Editar modelo selecionado", CommandIconKind.Rename, () =>
         {
             _ = owner.Execute(() => Edit(SelectedSourceIndex()));
         });
         if (!growth)
         {
-            duplicateButton = Ui.IconButton("Duplicar modelo selecionado", CommandIconKind.Copy, () =>
+            duplicateButton = Action("Duplicar modelo selecionado", CommandIconKind.Copy, () =>
             {
                 int index = SelectedSourceIndex();
                 if (index < 0 || index >= Rows.Count || Rows[index] is not JsonObject selected)
@@ -62,43 +69,50 @@ internal sealed class ModelsView : DockPanel
                 _ = owner.Execute(() => Edit(-1, copy));
             });
         }
-        removeButton = Ui.IconButton("Excluir modelos selecionados", CommandIconKind.Remove, () =>
+        removeButton = Action("Excluir selecionados", CommandIconKind.Remove, () =>
         {
             _ = owner.Execute(RemoveSelected);
         });
-        bar.Children.Add(editButton);
-        if (duplicateButton != null) bar.Children.Add(duplicateButton);
-        bar.Children.Add(removeButton);
+        if (!growth)
+        {
+            bar.Children.Add(newButton);
+            bar.Children.Add(editButton);
+            if (duplicateButton != null) bar.Children.Add(duplicateButton);
+            bar.Children.Add(removeButton);
+        }
         if (growth)
         {
-            bar.Children.Add(Ui.IconButton("Exportar tabela XLSX", CommandIconKind.Export,
-                () => _ = owner.Execute(() => TableGridExport.Export(owner, grid, "Modelos_de_crescimento_e_producao.xlsx"))));
-            inverseButton = Ui.IconButton("Calibração inversa", CommandIconKind.Statistics, () =>
+            var exportButton = Action("Exportar", CommandIconKind.Export,
+                () => _ = owner.Execute(() => TableGridExport.Export(owner, grid, "Modelos_de_crescimento_e_producao.xlsx")));
+            inverseButton = Action("Calibração inversa", CommandIconKind.Statistics, () =>
             {
                 int index = SelectedSourceIndex();
                 if (index < 0 || Rows[index] is not JsonObject selected) return;
                 _ = owner.Execute(() => GrowthInverseCalibration.Open(session, selected));
             });
-            bar.Children.Add(inverseButton);
-            editVersionButton = Ui.Button("Editar ano e vigência", () =>
+            editVersionButton = Action("Editar ano e vigência", CommandIconKind.Updates, () =>
                 _ = owner.Execute(() => EditVersion(SelectedSourceIndex())));
-            bar.Children.Add(editVersionButton);
-            activateButton = Ui.IconButton("Tornar vigente para este ID", CommandIconKind.Activate, () =>
+            activateButton = Action("Tornar vigente para este ID", CommandIconKind.Activate, () =>
             {
-                _ = owner.Execute(async () =>
-                {
-                    int index = SelectedSourceIndex();
-                    if (index < 0) return;
-                    await session.Mutate(new() { ["op"] = "curve_activate", ["index"] = index });
-                    Refresh();
-                });
+                _ = owner.Execute(ActivateSelectedGrowthModels);
             });
-            bar.Children.Add(activateButton);
+            deactivateButton = Action("Desabilitar vigente", CommandIconKind.Deactivate, () =>
+            {
+                _ = owner.Execute(DeactivateSelectedGrowthModels);
+            });
+            ribbonActions.Children.Add(ContextRibbonActions.Group(owner, "Modelo", newButton, editButton));
+            ribbonActions.Children.Add(ContextRibbonActions.Separator());
+            ribbonActions.Children.Add(ContextRibbonActions.Group(owner, "Vigência e calibração", inverseButton, editVersionButton, activateButton, deactivateButton));
+            ribbonActions.Children.Add(ContextRibbonActions.Separator());
+            ribbonActions.Children.Add(ContextRibbonActions.Group(owner, "Catálogo", removeButton, exportButton));
         }
-        var toolbar = new DockPanel { Margin = new Thickness(4, 1, 4, 3), LastChildFill = true };
-        toolbar.Children.Add(bar);
-        DockPanel.SetDock(toolbar, Dock.Top);
-        Children.Add(toolbar);
+        else
+        {
+            var toolbar = new DockPanel { Margin = new Thickness(4, 1, 4, 3), LastChildFill = true };
+            toolbar.Children.Add(bar);
+            DockPanel.SetDock(toolbar, Dock.Top);
+            Children.Add(toolbar);
+        }
         Children.Add(grid);
         grid.SelectionChanged += (_, _) => UpdateActionStates();
         grid.MouseDoubleClick += async (_, _) =>
@@ -108,6 +122,9 @@ internal sealed class ModelsView : DockPanel
         };
         Refresh();
     }
+
+    public void AttachRibbonActions(Panel target) => ContextRibbonActions.Attach(ribbonActions, target);
+    public void DetachRibbonActions() => ContextRibbonActions.Detach(ribbonActions);
 
     private void UpdateActionStates()
     {
@@ -119,7 +136,28 @@ internal sealed class ModelsView : DockPanel
             duplicateButton.IsEnabled = singleSelection;
         removeButton.IsEnabled = hasSelection;
         if (activateButton != null)
-            activateButton.IsEnabled = singleSelection && !Rows[index]!.B("vigente", true);
+        {
+            int[] selectedGrowthRows = SelectedSourceIndexes();
+            activateButton.IsEnabled = growth && selectedGrowthRows.Any(selectedIndex =>
+                selectedIndex >= 0 && selectedIndex < Rows.Count && !Rows[selectedIndex]!.B("vigente", true));
+            string actionLabel = selectedGrowthRows.Length > 1
+                ? "Tornar vigentes as versões selecionadas"
+                : "Tornar vigente para este ID";
+            System.Windows.Automation.AutomationProperties.SetName(activateButton, actionLabel);
+            activateButton.ToolTip = selectedGrowthRows.Length > 1
+                ? actionLabel + ". Ativa uma versão por ID; selecione no máximo uma versão de cada ID."
+                : "Torna vigente a versão selecionada para o ID dela.";
+        }
+        if (deactivateButton != null)
+        {
+            int[] selectedGrowthRows = SelectedSourceIndexes();
+            bool hasCurrent = selectedGrowthRows.Any(selectedIndex =>
+                selectedIndex >= 0 && selectedIndex < Rows.Count && Rows[selectedIndex]!.B("vigente", true));
+            deactivateButton.IsEnabled = growth && hasCurrent;
+            deactivateButton.ToolTip = selectedGrowthRows.Length > 1
+                ? "Desabilita a vigência das versões selecionadas."
+                : "Desabilita a vigência desta versão.";
+        }
         if (inverseButton != null)
             inverseButton.IsEnabled = singleSelection;
         if (editVersionButton != null)
@@ -130,6 +168,52 @@ internal sealed class ModelsView : DockPanel
         ? Convert.ToInt32(row.Row["__source_index"], System.Globalization.CultureInfo.InvariantCulture)
         : -1;
 
+    private int[] SelectedSourceIndexes() => grid.SelectedItems.OfType<DataRowView>()
+        .Select(row => Convert.ToInt32(row.Row["__source_index"], System.Globalization.CultureInfo.InvariantCulture))
+        .Where(index => index >= 0 && index < Rows.Count)
+        .Distinct()
+        .ToArray();
+
+    private async Task ActivateSelectedGrowthModels()
+    {
+        int[] indices = SelectedSourceIndexes();
+        if (indices.Length == 0) return;
+        if (indices.Any(index => Rows[index] is not JsonObject))
+            throw new InvalidOperationException("Uma das versões selecionadas não está disponível no catálogo.");
+
+        var duplicateIds = indices.Select(index => Rows[index]!.S("codigo"))
+            .GroupBy(id => id, StringComparer.Ordinal)
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key)
+            .ToArray();
+        if (duplicateIds.Length > 0)
+            throw new InvalidOperationException(
+                "Selecione apenas uma versão de cada ID para torná-las vigentes ao mesmo tempo. IDs repetidos: "
+                + string.Join(", ", duplicateIds.Take(8))
+                + (duplicateIds.Length > 8 ? $" e mais {duplicateIds.Length - 8:N0}." : "."));
+
+        await session.Mutate(new()
+        {
+            ["op"] = "curve_activate_many",
+            ["indices"] = new JsonArray(indices.Select(index => (JsonNode?)JsonValue.Create(index)).ToArray()),
+        });
+        Refresh();
+        owner.Log($"{indices.Length:N0} versão(ões) de crescimento e produção tornada(s) vigente(s), uma por ID.");
+    }
+
+    private async Task DeactivateSelectedGrowthModels()
+    {
+        int[] indices = SelectedSourceIndexes();
+        if (indices.Length == 0) return;
+        await session.Mutate(new()
+        {
+            ["op"] = "curve_deactivate_many",
+            ["indices"] = new JsonArray(indices.Select(index => (JsonNode?)JsonValue.Create(index)).ToArray()),
+        });
+        Refresh();
+        owner.Log($"Vigência desabilitada para {indices.Length:N0} versão(ões) de crescimento e produção.");
+    }
+
     private async Task RemoveSelected()
     {
         int[] indices = grid.SelectedItems.Cast<DataRowView>()
@@ -139,7 +223,7 @@ internal sealed class ModelsView : DockPanel
             .ToArray();
         if (indices.Length == 0) return;
         string label = growth ? "modelos de crescimento e produção" : "modelos volumétricos";
-        if (!Ui.Confirm("Remover modelos", $"Remover {indices.Length:N0} {label} selecionados do catálogo?", "Remover", destructive: true)) return;
+        if (!Ui.Confirm("Excluir selecionados", $"Excluir {indices.Length:N0} {label} do catálogo?", "Excluir", destructive: true)) return;
 
         foreach (int index in indices)
             await session.Mutate(new()
@@ -148,7 +232,7 @@ internal sealed class ModelsView : DockPanel
                 ["index"] = index,
             });
         Refresh();
-        owner.Log($"{indices.Length:N0} {label} removidos do catálogo.");
+        owner.Log($"{indices.Length:N0} {label} excluídos do catálogo.");
     }
 
     private void Refresh()

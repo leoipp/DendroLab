@@ -96,7 +96,8 @@ public static class BiologicalAsset
             foreach (var curve in options.Curves!)
             {
                 if (curve.Id.Trim().Length == 0 || curve.AgeUnit is not ("anos" or "meses")
-                    || curve.Coefficients.Length is < 1 or > 4 || curve.Coefficients.Any(c => !double.IsFinite(c))
+                    || curve.Coefficients.Length is < 1 or > Dendro.Core.Regression.RegressionEngine.MaximumParameters
+                    || curve.Coefficients.Any(c => !double.IsFinite(c))
                     || !double.IsFinite(curve.AgeFactor) || curve.AgeFactor == 0)
                     throw new InvalidDataException($"A curva ‘{curve.Id}’ tem unidade, coeficientes ou fator de idade inválidos.");
                 var symbols = new[] { "x", "x1", "t" }.Concat(curve.FixedInputs?.Keys ?? [])

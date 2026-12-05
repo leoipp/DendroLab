@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using Dendro.Core.Regression;
 using Dendro.Core.Tabular;
 
 namespace Dendro.Desktop;
@@ -10,12 +11,13 @@ namespace Dendro.Desktop;
 internal static class GrowthFitRegistration
 {
     public static bool CanRegister(JsonObject fit) =>
-        fit.B("converged") && fit.N("predictor_count", 1) is >= 1 and <= 3 && fit.N("parameters") is >= 1 and <= 4;
+        fit.B("converged") && fit.N("predictor_count", 1) is >= 1 and <= 3
+        && fit.N("parameters") is >= 1 and <= RegressionEngine.MaximumParameters;
 
     public static Task Open(MainWindow owner, ProjectSession session, JsonObject chart, JsonObject fit)
     {
         if (!CanRegister(fit))
-            throw new InvalidOperationException("Cadastre ajustes convergidos 1P, 2P ou 3P com até quatro coeficientes.");
+            throw new InvalidOperationException($"Cadastre ajustes convergidos 1P, 2P ou 3P com até {RegressionEngine.MaximumParameters} coeficientes.");
 
         string guessedUnit = chart.S("x").Contains("mes", StringComparison.OrdinalIgnoreCase) ? "meses" : "anos";
         var id = Ui.Input(ChartView.DefaultEquationId(chart));
@@ -261,7 +263,10 @@ internal static class GrowthFitRegistration
                         ["inputs"] = inputs.DeepClone(),
                     },
                 };
-                if (fit.N("parameters") == 4) request["b3"] = fit.N("b3");
+                var fittedCoefficients = new JsonObject();
+                for (int coefficient = 3; coefficient < (int)fit.N("parameters"); coefficient++)
+                    fittedCoefficients["b" + coefficient] = fit.N("b" + coefficient);
+                request["coefficients"] = fittedCoefficients;
                 await session.Mutate(request);
                 owner.Log($"Regressão {modelName} cadastrada em Crescimento e produção como {code} · {versionYear}.");
                 window.Close();

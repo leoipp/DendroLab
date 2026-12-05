@@ -32,7 +32,7 @@ internal static class SiteIndexFitRegistration
         var coefficients = Enumerable.Range(0, parameterCount).Select(i => Ui.Input(fit.N("b" + i).ToString("G17", System.Globalization.CultureInfo.InvariantCulture))).ToArray();
         var current = new CheckBox { Content = "Versão vigente para este ID", IsChecked = true, Margin = new Thickness(2, 7, 2, 5) };
         var form = Ui.Form();
-        Ui.AddHelp(form, "Ajuste salvo como curva-guia candidata. A geração das famílias anamórficas e polimórficas virá na próxima etapa.");
+        Ui.AddHelp(form, "Ajuste salvo como curva-guia. No gráfico de origem, a aba Índice de sítio permite desenhar curvas anamórficas ou ajustar famílias ADA/GADA quando o modelo for Chapman–Richards de altura dominante (Hd) e os dados tiverem medições repetidas por parcela.");
         Ui.Section(form, "Identificação da equação");
         Ui.Field(form, "ID da equação", id);
         Ui.Field(form, "Nome do modelo", name);
@@ -87,6 +87,7 @@ internal static class SiteIndexFitRegistration
                 row["reference_age"] = baseAge;
                 row["age_unit"] = unit;
                 row["source_y"] = yColumn;
+                row["guide_family"] = fit.S("model");
                 row["source_chart"] = ChartView.Identity(chart);
                 row["kind"] = "anamorphic_guide_curve";
                 for (int i = 0; i < coefficientsValues.Length; i++) row["b" + i] = coefficientsValues[i];

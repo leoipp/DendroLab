@@ -39,11 +39,14 @@ public sealed record ChartResult(
     JsonObject Chart,
     ChartPoint[] Points,
     double[][][] Curves,
-    int Invalid
+    int Invalid,
+    int Filtered = 0
 );
 
 public sealed class RegressionEngine
 {
+    public const int MaximumParameters = 8;
+    private const string GadaInternalId = "__gada_chapman_richards_internal";
     public static readonly (string Id, string Name)[] Objectives =
     [
         ("ols", "MQO"),
@@ -88,6 +91,14 @@ public sealed class RegressionEngine
     public ChartResult Generate(DataTable table, JsonObject source, int? model = null)
         => Generate(table.Rows[0].Select(value => value?.ToString() ?? "").ToArray(), table.Rows.Skip(1), source, model);
 
+    /// <summary>Fits one equation directly to prepared observations, including equations with multiple predictors.</summary>
+    public static JsonObject FitEquation(ChartPoint[] points, RegressionFamily definition,
+        IReadOnlyList<double[]>? warmStarts = null)
+    {
+        if (points.Length == 0) throw new InvalidDataException("Não há observações para ajustar a equação.");
+        return Fit(points, definition, 0, "ols", 1, warmStarts);
+    }
+
     public ChartResult Generate(string[] columns, IEnumerable<object?[]> rows, JsonObject source, int? model = null)
     {
         var chart = source.DeepClone().AsObject();
@@ -99,7 +110,17 @@ public sealed class RegressionEngine
         int[] xcs = predictors.Select(RequireColumn).ToArray();
         int yc = RequireColumn(chart.S("y")),
             gc = chart.S("stratum").Length > 0 ? RequireColumn(chart.S("stratum")) : -1,
-            invalid = 0;
+            invalid = 0, filtered = 0;
+        double xFilterMin = chart["filter_x_min"] == null ? double.NegativeInfinity : chart.N("filter_x_min", double.NaN),
+            xFilterMax = chart["filter_x_max"] == null ? double.PositiveInfinity : chart.N("filter_x_max", double.NaN),
+            yFilterMin = chart["filter_y_min"] == null ? double.NegativeInfinity : chart.N("filter_y_min", double.NaN),
+            yFilterMax = chart["filter_y_max"] == null ? double.PositiveInfinity : chart.N("filter_y_max", double.NaN);
+        if (!double.IsFinite(xFilterMin) && !double.IsNegativeInfinity(xFilterMin)
+            || !double.IsFinite(xFilterMax) && !double.IsPositiveInfinity(xFilterMax)
+            || !double.IsFinite(yFilterMin) && !double.IsNegativeInfinity(yFilterMin)
+            || !double.IsFinite(yFilterMax) && !double.IsPositiveInfinity(yFilterMax)
+            || xFilterMin >= xFilterMax || yFilterMin >= yFilterMax)
+            throw new InvalidDataException("Os intervalos dos filtros X/Y são inválidos.");
         string[] objectiveIds = ReadObjectives(chart);
         double weightExponent = chart.N("weight_exponent", 1);
         if (!double.IsFinite(weightExponent) || weightExponent is < 0 or > 2)
@@ -144,6 +165,12 @@ public sealed class RegressionEngine
                 row++;
                 continue;
             }
+            if (x < xFilterMin || x > xFilterMax || y < yFilterMin || y > yFilterMax)
+            {
+                filtered++;
+                row++;
+                continue;
+            }
             points.Add(new(x, y, row, group, excluded.Contains(row), X2: x2, X3: x3, InputCount: xcs.Length,
                 ProjectionI2: projectionI2Column >= 0 ? Number(values, projectionI2Column) : double.NaN,
                 ProjectionY1: projectionY1Column >= 0 ? Number(values, projectionY1Column) : double.NaN,
@@ -152,7 +179,9 @@ public sealed class RegressionEngine
         }
         if (points.Count == 0)
             throw new InvalidDataException(
-                "Não há pares numéricos válidos para X e Y neste estrato/escala."
+                filtered > 0
+                    ? "Os filtros de X/Y removeram todas as observações válidas. Amplie os intervalos e tente novamente."
+                    : "Não há pares numéricos válidos para X e Y neste estrato/escala."
             );
         var bounds=ChartBounds.Calculate(points.Where(p=>chart.B("show_removed")||!p.Excluded).Select(p=>(p.X,p.Y)),chart);
         _=ChartTicks.Create(bounds.XMin,bounds.XMax,chart.N("x_tick_step"),chart.B("log_x"));
@@ -185,8 +214,8 @@ public sealed class RegressionEngine
             if (model < -2 || model >= families.Count)
                 throw new InvalidDataException("Selecione um modelo válido.");
             int k = (int)chart.N("parameters", 3);
-            if (k is < 1 or > 4)
-                throw new InvalidDataException("Declare de 1 a 4 coeficientes.");
+            if (k is < 1 or > MaximumParameters)
+                throw new InvalidDataException($"Declare de 1 a {MaximumParameters} coeficientes.");
             bool custom = model == -1;
             if (custom)
                 _ = new Formula(
@@ -366,8 +395,8 @@ public sealed class RegressionEngine
             {
                 if (!f.B("converged"))
                     return Array.Empty<double[]>();
-                var formula = new Formula(f.S("formula"), ["b0", "b1", "b2", "b3", "x", "x1", "x2", "x3", "t"]);
-                var b = Enumerable.Range(0, 4).Select(i => f.N("b" + i)).ToArray();
+                var formula = new Formula(f.S("formula"), FormulaSymbols((int)f.N("parameters")));
+                var b = Enumerable.Range(0, MaximumParameters).Select(i => f.N("b" + i)).ToArray();
                 return Enumerable
                     .Range(0, 201)
                     .Select(i =>
@@ -378,7 +407,7 @@ public sealed class RegressionEngine
                             "x" or "x1" or "t" => x,
                             "x2" => f.N("x2_mean"),
                             "x3" => f.N("x3_mean"),
-                            _ => b[s[1] - '0'],
+                            _ => b[int.Parse(s.AsSpan(1), System.Globalization.CultureInfo.InvariantCulture)],
                         });
                         return new[] { x, y };
                     })
@@ -386,7 +415,7 @@ public sealed class RegressionEngine
                     .ToArray();
             })
             .ToArray();
-        return new(chart, points.ToArray(), curves, invalid);
+        return new(chart, points.ToArray(), curves, invalid, filtered);
 
         int RequireColumn(string name)
         {
@@ -455,10 +484,10 @@ public sealed class RegressionEngine
         out double[] start
     )
     {
-        start = new double[4];
+        start = new double[MaximumParameters];
         if (!parentFit.B("converged") || parent.Predictors >= child.Predictors
-            || parent.Parameters > child.Parameters || parent.Parameters is < 1 or > 4
-            || child.Parameters is < 1 or > 4)
+            || parent.Parameters > child.Parameters || parent.Parameters is < 1 or > MaximumParameters
+            || child.Parameters is < 1 or > MaximumParameters)
             return false;
 
         string cacheKey = string.Join("\0", parent.Predictors, parent.Parameters, parent.Formula,
@@ -480,7 +509,7 @@ public sealed class RegressionEngine
             x3 = [.15, 1.4, 9.1, 30.7];
         for (int probe = 0; probe < x1.Length; probe++)
         {
-            var coefficients = new double[4];
+            var coefficients = new double[MaximumParameters];
             coefficients[0] = 1.3 + .7 * probe;
             coefficients[1] = .07 + .11 * probe;
             coefficients[2] = .55 + .35 * probe;
@@ -553,7 +582,7 @@ public sealed class RegressionEngine
         var starts = new List<double[]>();
         void Add(double[] values)
         {
-            if (values.Length == 4 && values.All(double.IsFinite)
+            if (values.Length == MaximumParameters && values.All(double.IsFinite)
                 && !starts.Any(existing => existing.SequenceEqual(values)))
                 starts.Add((double[])values.Clone());
         }
@@ -561,7 +590,10 @@ public sealed class RegressionEngine
         double scale = Math.Max(Math.Abs(xmax), 1);
         for (int seed = 0; seed < 5; seed++)
         {
-            double[] b = [mean, (ymax - ymin) / (xmax - xmin), .01, 0];
+            double[] b = new double[MaximumParameters];
+            b[0] = mean;
+            b[1] = (ymax - ymin) / (xmax - xmin);
+            b[2] = .01;
             switch (model)
             {
                 case 3:
@@ -600,13 +632,165 @@ public sealed class RegressionEngine
 
         foreach (var warm in warmStarts ?? [])
         {
-            if (warm.Length != 4 || warm.Any(value => !double.IsFinite(value))) continue;
+            if (warm.Length != MaximumParameters || warm.Any(value => !double.IsFinite(value))) continue;
             Add(warm);
         }
         return starts.ToArray();
     }
 
     private static JsonObject Fit(ChartPoint[] sourcePoints, RegressionFamily definition, int side,
+        string objectiveId = "ols", double weightExponent = 1, IReadOnlyList<double[]>? warmStarts = null)
+    {
+        if (definition.Id != GadaInternalId && IsGadaChapmanRichards(definition))
+            return FitGadaChapmanRichards(sourcePoints, definition, side, objectiveId, weightExponent, warmStarts);
+        return FitCore(sourcePoints, definition, side, objectiveId, weightExponent, warmStarts);
+    }
+
+    private static bool IsGadaChapmanRichards(RegressionFamily definition)
+    {
+        if (definition.Parameters != 6 || definition.Predictors != 2) return false;
+        string formula = new(definition.Formula.Where(character => !char.IsWhiteSpace(character))
+            .Select(char.ToLowerInvariant).ToArray());
+        formula = formula.Replace("**", "^", StringComparison.Ordinal);
+        return formula == "b0*exp(b3*x2)*(1-exp(-b1*exp(b4*x2)*x1))^(b2*exp(b5*x2))";
+    }
+
+    private static JsonObject FitGadaChapmanRichards(ChartPoint[] sourcePoints, RegressionFamily definition,
+        int side, string objectiveId, double weightExponent, IReadOnlyList<double[]>? warmStarts)
+    {
+        var positiveAge = sourcePoints.Where(point => point.X > 0 && double.IsFinite(point.X)
+            && double.IsFinite(point.Input(1))).ToArray();
+        if (positiveAge.Length == 0)
+            return FitCore(sourcePoints, definition, side, objectiveId, weightExponent, warmStarts);
+
+        double x1Scale = Median(positiveAge.Select(point => point.X));
+        double x2Center = positiveAge.Average(point => point.Input(1));
+        double x2Scale = Math.Sqrt(positiveAge.Average(point => Math.Pow(point.Input(1) - x2Center, 2)));
+        bool x2HasVariation = x2Scale > 1e-12 * Math.Max(1, Math.Abs(x2Center));
+        if (!double.IsFinite(x1Scale) || x1Scale <= 0) x1Scale = 1;
+        if (!double.IsFinite(x2Scale) || x2Scale <= 0) x2Scale = 1;
+
+        var normalizedPoints = positiveAge.Select(point => point with
+        {
+            X = point.X / x1Scale,
+            X2 = (point.Input(1) - x2Center) / x2Scale,
+        }).ToArray();
+        var internalDefinition = new RegressionFamily(definition.Name,
+            "exp(b0+b3*x2)*(1-exp(-exp(b1+b4*x2)*x1))^exp(b2+b5*x2)",
+            6, GadaInternalId, 2);
+        var normalizedWarmStarts = (warmStarts ?? []).Select(start => ToGadaInternal(start, x1Scale, x2Center, x2Scale))
+            .Where(start => start is not null).Select(start => start!).ToArray();
+        var fitted = FitCore(normalizedPoints, internalDefinition, side, objectiveId, weightExponent, normalizedWarmStarts);
+
+        double[] ToOriginal(double[] internalParameters)
+        {
+            var result = new double[internalParameters.Length];
+            if (internalParameters.Length < 6) return result;
+            result[3] = internalParameters[3] / x2Scale;
+            result[0] = Math.Exp(internalParameters[0] - result[3] * x2Center);
+            result[4] = internalParameters[4] / x2Scale;
+            result[1] = Math.Exp(internalParameters[1] - result[4] * x2Center) / x1Scale;
+            result[5] = internalParameters[5] / x2Scale;
+            result[2] = Math.Exp(internalParameters[2] - result[5] * x2Center);
+            for (int i = 6; i < internalParameters.Length; i++) result[i] = internalParameters[i];
+            return result;
+        }
+
+        fitted["formula"] = definition.Formula;
+        fitted["model"] = definition.Name;
+        fitted["model_id"] = definition.Id;
+        fitted["source_n"] = sourcePoints.Length;
+        fitted["invalid_objective_rows"] = sourcePoints.Length - fitted.N("n");
+        fitted["xmin"] = fitted.N("xmin") * x1Scale;
+        fitted["xmax"] = fitted.N("xmax") * x1Scale;
+        fitted["x2_mean"] = x2Center + fitted.N("x2_mean") * x2Scale;
+        fitted["algorithm"] = "GADA Chapman–Richards · LM escalado com jacobiana analítica";
+        var internalCoefficients = Enumerable.Range(0, MaximumParameters)
+            .Select(index => fitted.N("b" + index)).ToArray();
+        var originalCoefficients = ToOriginal(internalCoefficients);
+        for (int i = 0; i < 6; i++) fitted["b" + i] = originalCoefficients[i];
+        if (fitted["initial_parameters"] is JsonArray initial)
+        {
+            double[] values = initial.Select(value => JsonExtensions.Number(value)).ToArray();
+            var original = ToOriginal(values);
+            fitted["initial_parameters"] = new JsonArray(original.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray());
+        }
+        if (!x2HasVariation)
+        {
+            fitted["converged"] = false;
+            fitted["optimizer_converged"] = false;
+            fitted["status"] = "X2 sem variação: parâmetros GADA não identificáveis";
+            fitted["diagnostic_status"] = "PARÂMETROS NÃO IDENTIFICÁVEIS";
+            fitted["termination_reason"] = "X2 sem variação entre observações";
+            fitted.Arr("diagnostics").Add("Sem variação em X2, os parâmetros b3, b4 e b5 não podem ser separados de b0, b1 e b2.");
+        }
+        else if (fitted.B("converged"))
+            fitted.Arr("diagnostics").Add("Preditores centrados e escalados; b0, b1 e b2 foram estimados em escala logarítmica para manter assíntota, taxa e forma positivas.");
+        return fitted;
+
+        static double Median(IEnumerable<double> values)
+        {
+            var sorted = values.Order().ToArray();
+            if (sorted.Length == 0) return double.NaN;
+            int middle = sorted.Length / 2;
+            return sorted.Length % 2 == 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle];
+        }
+    }
+
+    private static double[]? ToGadaInternal(double[] original, double x1Scale, double x2Center, double x2Scale)
+    {
+        if (original.Length < 6 || original.Take(3).Any(value => !double.IsFinite(value) || value <= 0)
+            || original.Skip(3).Take(3).Any(value => !double.IsFinite(value))) return null;
+        var result = new double[MaximumParameters];
+        result[0] = Math.Log(original[0]) + original[3] * x2Center;
+        result[3] = original[3] * x2Scale;
+        result[1] = Math.Log(original[1] * x1Scale) + original[4] * x2Center;
+        result[4] = original[4] * x2Scale;
+        result[2] = Math.Log(original[2]) + original[5] * x2Center;
+        result[5] = original[5] * x2Scale;
+        return result.All(double.IsFinite) ? result : null;
+    }
+
+    private static double[][] GadaStartingPoints(double xmin, double xmax, double ymin, double ymax)
+    {
+        var starts = new List<double[]>();
+        double asymptote = Math.Max(ymax * 1.15, .1);
+        foreach (double rate in new[] { .25, .6, 1.2 })
+        foreach (double shape in new[] { .6, 1.2, 2.4 })
+        {
+            var start = new double[MaximumParameters];
+            start[0] = Math.Log(asymptote);
+            start[1] = Math.Log(rate);
+            start[2] = Math.Log(shape);
+            starts.Add(start);
+        }
+        foreach (int parameter in new[] { 3, 4, 5 })
+        foreach (double sign in new[] { -1d, 1d })
+        {
+            var start = new double[MaximumParameters];
+            start[0] = Math.Log(asymptote);
+            start[1] = Math.Log(.6);
+            start[2] = Math.Log(1.2);
+            start[parameter] = sign * .5;
+            starts.Add(start);
+        }
+        // A response can increase or decrease across X2. Include simultaneous slopes
+        // because GADA's three parameter pairs are coupled in the likelihood surface.
+        foreach (double sign in new[] { -1d, 1d })
+        {
+            var start = new double[MaximumParameters];
+            start[0] = Math.Log(asymptote);
+            start[1] = Math.Log(.6);
+            start[2] = Math.Log(1.2);
+            start[3] = sign * .25;
+            start[4] = sign * .25;
+            start[5] = sign * .25;
+            starts.Add(start);
+        }
+        return starts.ToArray();
+    }
+
+    private static JsonObject FitCore(ChartPoint[] sourcePoints, RegressionFamily definition, int side,
         string objectiveId = "ols", double weightExponent = 1, IReadOnlyList<double[]>? warmStarts = null)
     {
         var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -657,7 +841,7 @@ public sealed class RegressionEngine
         };
         foreach (string key in new[] { "r2", "rmse", "mae", "bias", "aic", "bic", "adj" })
             result[key] = null;
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < k; i++)
             result["b" + i] = 0;
         if (n == 0)
         {
@@ -704,7 +888,7 @@ public sealed class RegressionEngine
             result["elapsed_ms"] = timer.ElapsedMilliseconds;
             return result;
         }
-        var formula = new Formula(text, ["b0", "b1", "b2", "b3", "x", "x1", "x2", "x3", "t"]);
+        var formula = new Formula(text, FormulaSymbols(k));
         long functionEvaluations = 0,
             objectiveEvaluations = 0,
             iterations = 0;
@@ -718,7 +902,7 @@ public sealed class RegressionEngine
                 "x" or "x1" or "t" => point.X,
                 "x2" => point.Input(1),
                 "x3" => point.Input(2),
-                _ => b[s[1] - '0'],
+                _ => b[int.Parse(s.AsSpan(1), System.Globalization.CultureInfo.InvariantCulture)],
             });
         }
         double ProjectionPredict(double[] b, ChartPoint point)
@@ -733,6 +917,70 @@ public sealed class RegressionEngine
         }
         double MetricObserved(ChartPoint point) => objectiveId == "projection" ? point.ProjectionY2 : point.Y;
         double MetricPredict(double[] b, ChartPoint point) => objectiveId == "projection" ? ProjectionPredict(b, point) : Predict(b, point);
+        void GadaPredictionGradient(double[] b, ChartPoint point, double[] gradient)
+        {
+            functionEvaluations++;
+            double z = point.Input(1), age = point.X;
+            double etaA = b[0] + b[3] * z;
+            double etaK = b[1] + b[4] * z;
+            double etaM = b[2] + b[5] * z;
+            double amplitude = Math.Exp(etaA), rate = Math.Exp(etaK), shape = Math.Exp(etaM);
+            double q = rate * age;
+            double expNegativeQ = Math.Exp(-q);
+            double oneMinus = 1 - expNegativeQ;
+            if (!(age > 0) || !(oneMinus > 0) || !double.IsFinite(amplitude)
+                || !double.IsFinite(rate) || !double.IsFinite(shape))
+            {
+                Array.Fill(gradient, double.NaN);
+                return;
+            }
+            double prediction = amplitude * Math.Pow(oneMinus, shape);
+            double rateLogDerivative = shape * (double.IsFinite(q) ? q * expNegativeQ : 0) / oneMinus;
+            double shapeLogDerivative = shape * Math.Log(oneMinus);
+            gradient[0] = prediction;
+            gradient[1] = prediction * rateLogDerivative;
+            gradient[2] = prediction * shapeLogDerivative;
+            gradient[3] = prediction * z;
+            gradient[4] = prediction * z * rateLogDerivative;
+            gradient[5] = prediction * z * shapeLogDerivative;
+        }
+        void ObjectiveJacobian(double[] b, ChartPoint point, double[] jacobian, double[] scratch)
+        {
+            if (definition.Id != GadaInternalId)
+            {
+                for (int j = 0; j < k; j++)
+                {
+                    double original = b[j], delta = 1e-5 * Math.Max(1, Math.Abs(original));
+                    b[j] = original + delta;
+                    double up = ObjectiveResidual(b, point);
+                    b[j] = original - delta;
+                    double down = ObjectiveResidual(b, point);
+                    b[j] = original;
+                    jacobian[j] = -(up - down) / (2 * delta);
+                }
+                return;
+            }
+            GadaPredictionGradient(b, point, jacobian);
+            double predicted = MetricPredict(b, point);
+            if (objectiveId == "projection")
+            {
+                var futurePoint = point with { X = point.ProjectionI2 };
+                GadaPredictionGradient(b, futurePoint, scratch);
+                double current = Predict(b, point), future = Predict(b, futurePoint);
+                double projected = point.ProjectionY1 * future / current;
+                for (int j = 0; j < k; j++)
+                    jacobian[j] = projected * (scratch[j] / future - jacobian[j] / current);
+                return;
+            }
+            double divisor = objectiveId switch
+            {
+                "wls" => Math.Sqrt(Math.Pow(point.Y, weightExponent)),
+                "relative" => point.Y,
+                "log" => predicted,
+                _ => 1,
+            };
+            for (int j = 0; j < k; j++) jacobian[j] /= divisor;
+        }
         double ObjectiveResidual(double[] b, ChartPoint point)
         {
             double observed = MetricObserved(point), predicted = MetricPredict(b, point);
@@ -761,10 +1009,11 @@ public sealed class RegressionEngine
             return double.IsFinite(sum) ? sum : double.PositiveInfinity;
         }
         double best = double.PositiveInfinity;
-        double[] bestB = new double[4];
+        double[] bestB = new double[MaximumParameters];
         bool success = false,
             optimizerConverged = false,
             preservedNestedStart = false;
+        bool useGadaQr = definition.Id == GadaInternalId;
         if (model is >= 0 and <= 2 && objectiveId == "ols")
         {
             double center = xmin + (xmax - xmin) / 2,
@@ -855,12 +1104,18 @@ public sealed class RegressionEngine
                 }
             }
             string bestTerminationReason = preservedNestedStart ? "candidato aninhado disponível" : "sem convergência";
-            var starts = StartingPoints(model, k, xmin, xmax, ymin, ymax, mean, warmStarts);
+            double[][] starts = definition.Id == GadaInternalId
+                ? GadaStartingPoints(xmin, xmax, ymin, ymax).Concat(warmStarts ?? []).ToArray()
+                : StartingPoints(model, k, xmin, xmax, ymin, ymax, mean, warmStarts);
             result["starts_attempted"] = starts.Length;
-            foreach (var startingPoint in starts)
+            var rankedStarts = definition.Id == GadaInternalId
+                ? starts.Select(start => (Start: start, Score: Score(start))).OrderBy(item => item.Score).Take(4).ToArray()
+                : starts.Select(start => (Start: start, Score: double.NaN)).ToArray();
+            foreach (var candidateStart in rankedStarts)
             {
+                var startingPoint = candidateStart.Start;
                 double[] b = (double[])startingPoint.Clone();
-                double score = Score(b),
+                double score = double.IsNaN(candidateStart.Score) ? Score(b) : candidateStart.Score,
                     lambda = .001;
                 if (score < initialObjective)
                 {
@@ -872,8 +1127,11 @@ public sealed class RegressionEngine
                 for (int iteration = 0; iteration < 100 && double.IsFinite(score); iteration++)
                 {
                     iterations++;
-                    var a = new double[k, k];
-                    var rhs = new double[k];
+                    var columnSquares = new double[k];
+                    var gradientNumerator = new double[k];
+                    var normal = new double[k, k];
+                    var jacobian = new double[k];
+                    var scratch = new double[k];
                     bool valid = true;
                     foreach (var p in points)
                     {
@@ -883,30 +1141,13 @@ public sealed class RegressionEngine
                             valid = false;
                             break;
                         }
-                        var jac = new double[k];
+                        ObjectiveJacobian(b, p, jacobian, scratch);
+                        if (jacobian.Any(value => !double.IsFinite(value))) { valid = false; break; }
                         for (int j = 0; j < k; j++)
                         {
-                            double original = b[j],
-                                delta = 1e-5 * Math.Max(1, Math.Abs(original));
-                            b[j] = original + delta;
-                            double up = ObjectiveResidual(b, p);
-                            b[j] = original - delta;
-                            double down = ObjectiveResidual(b, p);
-                            b[j] = original;
-                            jac[j] = -(up - down) / (2 * delta);
-                            if (!double.IsFinite(jac[j]))
-                            {
-                                valid = false;
-                                break;
-                            }
-                        }
-                        if (!valid)
-                            break;
-                        for (int j = 0; j < k; j++)
-                        {
-                            rhs[j] += jac[j] * res;
-                            for (int h = 0; h < k; h++)
-                                a[j, h] += jac[j] * jac[h];
+                            columnSquares[j] += jacobian[j] * jacobian[j];
+                            gradientNumerator[j] += jacobian[j] * res;
+                            for (int h = 0; h < k; h++) normal[j, h] += jacobian[j] * jacobian[h];
                         }
                     }
                     if (!valid)
@@ -918,16 +1159,9 @@ public sealed class RegressionEngine
                     double gradient = 0;
                     for (int j = 0; j < k; j++)
                     {
-                        columnScale[j] = double.IsFinite(a[j, j]) && a[j, j] > 1e-24
-                            ? Math.Sqrt(a[j, j]) : 1;
-                        gradient = Math.Max(gradient, Math.Abs(rhs[j] / columnScale[j]));
-                    }
-                    for (int j = 0; j < k; j++)
-                    {
-                        rhs[j] /= columnScale[j];
-                        for (int h = 0; h < k; h++)
-                            a[j, h] /= columnScale[j] * columnScale[h];
-                        a[j, j] += lambda;
+                        columnScale[j] = double.IsFinite(columnSquares[j]) && columnSquares[j] > 1e-24
+                            ? Math.Sqrt(columnSquares[j]) : 1;
+                        gradient = Math.Max(gradient, Math.Abs(gradientNumerator[j] / columnScale[j]));
                     }
                     if (gradient < 1e-8 * Math.Max(1, Math.Sqrt(score)))
                     {
@@ -935,15 +1169,93 @@ public sealed class RegressionEngine
                         terminationReason = "tolerância de gradiente escalado";
                         break;
                     }
-                    if (!InventoryMath.Solve(a, rhs, out var step))
+                    double[] step;
+                    double[,]? undampedUpper = null;
+                    double[]? undampedRhs = null;
+                    if (!useGadaQr)
                     {
-                        lambda *= 10;
-                        if (lambda > 1e15)
+                        // Preserve the established optimizer for the other nonlinear families.
+                        // The dedicated GADA path below uses QR because its six parameters are
+                        // strongly coupled; changing every family at once broke known-curve fits.
+                        var a = (double[,])normal.Clone();
+                        var rhs = (double[])gradientNumerator.Clone();
+                        for (int j = 0; j < k; j++)
                         {
-                            terminationReason = "sistema normal singular ou mal condicionado";
-                            break;
+                            rhs[j] /= columnScale[j];
+                            for (int h = 0; h < k; h++)
+                                a[j, h] /= columnScale[j] * columnScale[h];
+                            a[j, j] += lambda;
                         }
-                        continue;
+                        if (!InventoryMath.Solve(a, rhs, out step))
+                        {
+                            lambda *= 10;
+                            if (lambda > 1e15) { terminationReason = "sistema normal singular ou mal condicionado"; break; }
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        // Solve the damped GADA subproblem with streaming Givens QR,
+                        // avoiding formation of J'J for this ill-conditioned six-parameter curve.
+                        var upper = new double[k, k];
+                        var transformedRhs = new double[k];
+                        void AddQrRow(double[] row, double target)
+                        {
+                            for (int col = 0; col < k; col++)
+                            {
+                                double diagonal = upper[col, col], entry = row[col];
+                                double radius = double.Hypot(diagonal, entry);
+                                if (radius == 0) continue;
+                                double cosine = diagonal / radius, sine = entry / radius;
+                                upper[col, col] = radius;
+                                for (int nextCol = col + 1; nextCol < k; nextCol++)
+                                {
+                                    double oldUpper = upper[col, nextCol], oldRow = row[nextCol];
+                                    upper[col, nextCol] = cosine * oldUpper + sine * oldRow;
+                                    row[nextCol] = -sine * oldUpper + cosine * oldRow;
+                                }
+                                double oldRhs = transformedRhs[col];
+                                transformedRhs[col] = cosine * oldRhs + sine * target;
+                                target = -sine * oldRhs + cosine * target;
+                            }
+                        }
+                        jacobian = new double[k];
+                        scratch = new double[k];
+                        foreach (var p in points)
+                        {
+                            double residual = ObjectiveResidual(b, p);
+                            ObjectiveJacobian(b, p, jacobian, scratch);
+                            for (int j = 0; j < k; j++) jacobian[j] /= columnScale[j];
+                            AddQrRow(jacobian, residual);
+                        }
+                        undampedUpper = (double[,])upper.Clone();
+                        undampedRhs = (double[])transformedRhs.Clone();
+                        for (int j = 0; j < k; j++)
+                        {
+                            var dampingRow = new double[k];
+                            dampingRow[j] = Math.Sqrt(lambda);
+                            AddQrRow(dampingRow, 0);
+                        }
+                        step = new double[k];
+                        bool solvable = true;
+                        for (int col = k - 1; col >= 0; col--)
+                        {
+                            double diagonal = upper[col, col];
+                            if (!double.IsFinite(diagonal) || Math.Abs(diagonal) < 1e-14)
+                            {
+                                solvable = false;
+                                break;
+                            }
+                            double value = transformedRhs[col];
+                            for (int j = col + 1; j < k; j++) value -= upper[col, j] * step[j];
+                            step[col] = value / diagonal;
+                        }
+                        if (!solvable)
+                        {
+                            lambda *= 10;
+                            if (lambda > 1e15) { terminationReason = "jacobiana sem posto numérico suficiente"; break; }
+                            continue;
+                        }
                     }
                     var trial = (double[])b.Clone();
                     double relative = 0;
@@ -957,12 +1269,51 @@ public sealed class RegressionEngine
                         );
                     }
                     double next = Score(trial);
-                    if (next < score)
+                    if (!useGadaQr)
                     {
-                        double improvement = score - next;
+                        if (next < score)
+                        {
+                            double improvement = score - next;
+                            b = trial;
+                            score = next;
+                            lambda = Math.Max(lambda * .3, 1e-12);
+                            if (relative < 1e-8 || improvement < 1e-12 * Math.Max(1, score))
+                            {
+                                converged = true;
+                                terminationReason = relative < 1e-8 ? "tolerância de passo" : "tolerância de melhoria";
+                                break;
+                            }
+                        }
+                        else
+                        {
+                            lambda *= 10;
+                            if (relative < 1e-10)
+                            {
+                                converged = true;
+                                terminationReason = "passo pequeno sem melhoria";
+                                break;
+                            }
+                            if (lambda > 1e15) { terminationReason = "amortecimento máximo"; break; }
+                        }
+                        continue;
+                    }
+                    double linearCross = 0, projectedStepNorm = 0;
+                    for (int j = 0; j < k; j++)
+                    {
+                        linearCross += undampedRhs![j] * step[j];
+                        double projected = 0;
+                        for (int h = j; h < k; h++) projected += undampedUpper![j, h] * step[h];
+                        projectedStepNorm += projected * projected;
+                    }
+                    double predictedReduction = 2 * linearCross - projectedStepNorm;
+                    double actualReduction = score - next;
+                    double ratio = predictedReduction > 0 ? actualReduction / predictedReduction : double.NegativeInfinity;
+                    if (ratio > 0 && double.IsFinite(next))
+                    {
+                        double improvement = actualReduction;
                         b = trial;
                         score = next;
-                        lambda = Math.Max(lambda * .3, 1e-12);
+                        lambda = Math.Max(lambda * Math.Max(1d / 3, 1 - Math.Pow(2 * ratio - 1, 3)), 1e-12);
                         if (relative < 1e-8 || improvement < 1e-12 * Math.Max(1, score))
                         {
                             converged = true;
@@ -972,13 +1323,7 @@ public sealed class RegressionEngine
                     }
                     else
                     {
-                        lambda *= 10;
-                        if (relative < 1e-10)
-                        {
-                            converged = true;
-                            terminationReason = "passo pequeno sem melhoria";
-                            break;
-                        }
+                        lambda *= ratio < 0 ? 4 : 2;
                         if (lambda > 1e15)
                         {
                             terminationReason = "amortecimento máximo";
@@ -1015,7 +1360,7 @@ public sealed class RegressionEngine
         {
             result["converged"] = true;
             result["status"] = optimizerConverged ? "OK" : "Candidato aninhado preservado";
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < k; i++)
                 result["b" + i] = bestB[i];
             double originalSse = 0, absoluteError = 0, bias = 0;
             foreach (var point in points)
@@ -1124,6 +1469,7 @@ public sealed class RegressionEngine
                     .ToArray()
             ),
             ["invalid"] = result.Invalid,
+            ["filtered"] = result.Filtered,
         };
         if (result.Points.Length <= 30_000)
         {

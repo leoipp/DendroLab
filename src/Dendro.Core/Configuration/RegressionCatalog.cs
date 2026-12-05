@@ -6,6 +6,7 @@ namespace Dendro.Core.Configuration;
 
 public static class RegressionCatalog
 {
+    public const int MaximumCoefficients = 8;
     public static void Ensure(JsonObject project)
     {
         if (project.ContainsKey("regressoes"))
@@ -62,11 +63,11 @@ public static class RegressionCatalog
             if (
                 p is < 1 or > 3
                 || p != Math.Truncate(p)
-                || k is < 1 or > 4
+                || k is < 1 or > MaximumCoefficients
                 || k != Math.Truncate(k)
             )
                 throw new InvalidDataException(
-                    $"{name}: use 1 a 3 preditores e 1 a 4 coeficientes."
+                    $"{name}: use 1 a 3 preditores e 1 a {MaximumCoefficients} coeficientes."
                 );
             var symbols = Enumerable
                 .Range(0, (int)k)

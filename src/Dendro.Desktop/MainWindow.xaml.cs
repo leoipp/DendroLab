@@ -28,6 +28,9 @@ public partial class MainWindow : Window
     private readonly System.Windows.Threading.DispatcherTimer contentSearchTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private readonly System.Windows.Threading.DispatcherTimer toolSearchTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private bool historyRefreshing;
+    private int historyCharacters;
+    private const int MaximumHistoryCharacters = 1_000_000;
+    private const int RetainedHistoryCharacters = 750_000;
     private bool sourceAvailabilityRefreshing;
     private readonly Dictionary<string, bool> sourceAvailability = new(StringComparer.OrdinalIgnoreCase);
     internal CancellationToken OperationCancellation => operationCancellation?.Token ?? CancellationToken.None;
@@ -48,7 +51,6 @@ public partial class MainWindow : Window
     private FrameworkElement? gisSourcePopupSurface;
     private readonly System.Windows.Threading.DispatcherTimer gisSourceCloseTimer = new() { Interval = TimeSpan.FromMilliseconds(180) };
     private readonly Dictionary<string, LayoutDocument> documents = new();
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<LayoutAnchorablePaneControl, Style> paneTabStyles = new();
     private readonly Dictionary<string, Action> documentSelection = new();
     private Button? previousDocumentButton, nextDocumentButton;
     private readonly Dictionary<string, bool> contentsExpansion = new(StringComparer.Ordinal);
@@ -79,38 +81,13 @@ public partial class MainWindow : Window
     {
         ShellVisuals.Initialize();
         InitializeComponent();
+        ConfigureResponsiveAnchorableTabs();
         ConfigureGisSourceMenu();
         gisSourceCloseTimer.Tick += (_, _) =>
         {
             gisSourceCloseTimer.Stop();
             if (!GISButton.IsMouseOver && gisSourcePopupSurface?.IsMouseOver != true && gisSourcePopup != null)
                 gisSourcePopup.IsOpen = false;
-        };
-        DockManager.LayoutUpdated += (_, _) =>
-        {
-            var style = (Style)((Style)DockManager.Resources["StackedPaneStyle"]).Setters.OfType<Setter>().Single().Value;
-            foreach (var pane in FindVisualChildren<LayoutAnchorablePaneControl>(DockManager))
-            {
-                // AvalonDock can reapply the theme background after initial load
-                // when a pane is restored or moved between dock hosts. Keep the
-                // pane surface transparent so only the rounded content frame draws.
-                pane.Background = Brushes.Transparent;
-                pane.BorderThickness = new Thickness(0);
-                var applied = paneTabStyles.GetValue(pane, control =>
-                {
-                    // Preserve AvalonDock's model/content and selection bindings when
-                    // changing appearance. Dock/auto-hide recreates these containers.
-                    var combined = new Style(typeof(TabItem), control.ItemContainerStyle);
-                    foreach (var setter in style.Setters) combined.Setters.Add(setter);
-                    return combined;
-                });
-                if (!ReferenceEquals(pane.ItemContainerStyle, applied)) pane.ItemContainerStyle = applied;
-            }
-            // Start tabs beyond the panel's rounded corner, so the first selected
-            // tab joins the straight segment rather than intersecting the arc.
-            var tabInset = new Thickness(12, 0, 12, 0);
-            foreach (var tabs in FindVisualChildren<AnchorablePaneTabPanel>(DockManager))
-                if (tabs.Margin != tabInset) tabs.Margin = tabInset;
         };
         var workArea = SystemParameters.WorkArea;
         Size fittedMinimum = MinimumSizeForWorkArea(new Size(MinWidth, MinHeight), new Size(workArea.Width, workArea.Height));
@@ -202,6 +179,18 @@ public partial class MainWindow : Window
         };
     }
 
+    private void ConfigureResponsiveAnchorableTabs()
+    {
+        var themeStyle = DockManager.AnchorablePaneControlStyle
+            ?? DockManager.TryFindResource("AnchorablePaneControlStyle") as Style
+            ?? DockManager.TryFindResource(typeof(AvalonDock.Controls.LayoutAnchorablePaneControl)) as Style
+            ?? throw new InvalidOperationException("O estilo de painéis do AvalonDock não foi carregado.");
+        var responsiveStyle = new Style(typeof(AvalonDock.Controls.LayoutAnchorablePaneControl), themeStyle);
+        responsiveStyle.Setters.Add(new Setter(Control.TemplateProperty,
+            (ControlTemplate)FindResource("DendroResponsiveAnchorablePaneTemplate")));
+        DockManager.AnchorablePaneControlStyle = responsiveStyle;
+    }
+
     private static bool IsTextInputFocused() =>
         Keyboard.FocusedElement is TextBoxBase or PasswordBox
         || Keyboard.FocusedElement is ComboBox { IsEditable: true };
@@ -218,7 +207,19 @@ public partial class MainWindow : Window
     internal void Log(string message)
     {
         StatusText.Text = message;
-        HistoryText.AppendText($"[{DateTime.Now:HH:mm:ss}] {message}\n");
+        string entry = $"[{DateTime.Now:HH:mm:ss}] {message}\n";
+        HistoryText.AppendText(entry);
+        historyCharacters += entry.Length;
+        if (historyCharacters > MaximumHistoryCharacters)
+        {
+            int remove = historyCharacters - RetainedHistoryCharacters;
+            string current = HistoryText.Text;
+            int lineEnd = current.IndexOf('\n', Math.Min(remove, current.Length - 1));
+            if (lineEnd >= 0) remove = lineEnd + 1;
+            HistoryText.Select(0, remove);
+            HistoryText.SelectedText = "";
+            historyCharacters -= remove;
+        }
         HistoryText.ScrollToEnd();
     }
 
@@ -494,6 +495,7 @@ public partial class MainWindow : Window
 
     private static string? ContentGroupType(ProjectSession session, string path)
     {
+        if (session.IsManagedTable(path)) return "project_data";
         if (session.IsSpreadsheet(path)) return "spreadsheet";
         if (Path.GetExtension(path).Equals(".shp", StringComparison.OrdinalIgnoreCase)) return "vector";
         return null;
@@ -515,7 +517,8 @@ public partial class MainWindow : Window
 
     private void EnsureLegacyGisMaps()
     {
-        if (!Session.IsOpen || Session.Meta.Arr("gis_maps").OfType<JsonObject>().Any()) return;
+        if (!Session.IsOpen || Session.Meta.Arr("gis_maps").OfType<JsonObject>().Any()
+            || Session.Meta.B("gis_maps_initialized")) return;
         string[] paths = Session.Files.Where(IsGisLayer).ToArray();
         if (paths.Length == 0 && Session.Meta.S("gis_basemap") != "openstreetmap") return;
         var map = new JsonObject
@@ -656,7 +659,7 @@ public partial class MainWindow : Window
         string id = group.S("id"), type = group.S("type");
         var node = ContentItem(group.S("name"), CommandIconKind.Folder);
         node.Tag = new ContentGroupReference(id, type);
-        node.ToolTip = "Arraste arquivos deste tipo para o grupo, ou use o menu de contexto para movê-los.";
+        node.ToolTip = "Arraste conteúdos compatíveis para o grupo, ou use o menu de contexto para movê-los.";
         node.ContextMenu = new ContextMenu();
         Menu(node, "Renomear grupo", CommandIconKind.Rename, () =>
         {
@@ -665,7 +668,7 @@ public partial class MainWindow : Window
         });
         Menu(node, "Excluir grupo…", CommandIconKind.Remove, () =>
         {
-            if (!Ui.Confirm("Excluir grupo", $"O grupo '{group.S("name")}' será removido. Os conteúdos voltarão para a lista de { (type == "spreadsheet" ? "planilhas" : "dados vetoriais")}.", "Excluir grupo", destructive: true))
+            if (!Ui.Confirm("Excluir grupo", $"O grupo '{group.S("name")}' será removido. Os conteúdos voltarão para a lista de { (type == "spreadsheet" ? "planilhas" : type == "vector" ? "dados vetoriais" : "dados do projeto")}.", "Excluir grupo", destructive: true))
                 return Task.CompletedTask;
             Session.Meta.Arr("content_groups").Remove(group);
             Session.Touch(); RefreshTree();
@@ -681,50 +684,60 @@ public partial class MainWindow : Window
         root.ContextMenu.Items.Add(new Separator());
         var create = new MenuItem
         {
-            Header = type == "spreadsheet" ? "Criar grupo de planilhas…" : "Criar grupo de dados vetoriais…",
+            Header = type switch
+            {
+                "spreadsheet" => "Criar grupo de planilhas",
+                "vector" => "Criar grupo de dados vetoriais",
+                _ => "Criar pasta de agrupamento",
+            },
             Icon = ContentMenuIcon(CommandIconKind.Folder),
         };
-        create.Click += async (_, e) => { e.Handled = true; await Execute(() => CreateContentGroup(type)); };
+        create.Click += async (_, e) =>
+        {
+            e.Handled = true;
+            TreeViewItem? createdNode = null;
+            await Execute(() =>
+            {
+                createdNode = CreateContentGroup(type);
+                return Task.CompletedTask;
+            });
+            if (createdNode != null)
+                await Dispatcher.InvokeAsync(() => BeginInlineContentRename(createdNode), System.Windows.Threading.DispatcherPriority.ContextIdle);
+        };
         root.ContextMenu.Items.Add(create);
     }
 
-    private Task CreateContentGroup(string type)
+    private TreeViewItem? CreateContentGroup(string type)
     {
-        var form = Ui.Form();
-        var name = Ui.Input();
-        Ui.Field(form, "Nome do grupo", name);
-        Window dialog = null!;
-        var create = Ui.IconButton("Criar grupo", CommandIconKind.Add, () =>
+        if (!Session.IsOpen) throw new InvalidOperationException("Abra um projeto antes de criar uma pasta.");
+
+        string baseName = type == "project_data" ? "Nova pasta" : "Novo grupo";
+        string name = baseName;
+        for (int suffix = 2; ContentGroups(type).Any(group =>
+                 string.Equals(group.S("name"), name, StringComparison.CurrentCultureIgnoreCase)); suffix++)
+            name = $"{baseName} ({suffix})";
+
+        string id = Guid.NewGuid().ToString("N");
+        Session.Meta.Arr("content_groups").Add(new JsonObject
         {
-            string label = name.Text.Trim();
-            if (label.Length == 0) throw new InvalidOperationException("Informe um nome para o grupo.");
-            if (ContentGroups(type).Any(group => string.Equals(group.S("name"), label, StringComparison.CurrentCultureIgnoreCase)))
-                throw new InvalidOperationException("Já existe um grupo com esse nome nesta categoria.");
-            Session.Meta.Arr("content_groups").Add(new JsonObject
-            {
-                ["id"] = Guid.NewGuid().ToString("N"), ["type"] = type, ["name"] = label, ["paths"] = new JsonArray(),
-            });
-            Session.Touch(); RefreshTree(); dialog.DialogResult = true;
+            ["id"] = id, ["type"] = type, ["name"] = name, ["paths"] = new JsonArray(),
         });
-        var cancel = Ui.IconButton("Cancelar", CommandIconKind.ClearSelection, () => dialog.DialogResult = false);
-        var actions = new StackPanel
+        Session.Touch();
+        RefreshTree();
+        var node = ContentsDescendants(ContentsTree).FirstOrDefault(candidate =>
+            candidate.Tag is ContentGroupReference group && group.Id == id);
+        if (node != null)
         {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(10, 6, 12, 8),
-        };
-        actions.Children.Add(create);
-        actions.Children.Add(cancel);
-        var content = new DockPanel { Background = Brushes.White };
-        DockPanel.SetDock(actions, Dock.Bottom);
-        content.Children.Add(actions);
-        content.Children.Add(form);
-        dialog = Ui.Dialog("Novo grupo", content, 420, 190);
-        dialog.MinWidth = 420;
-        dialog.MinHeight = 190;
-        dialog.ResizeMode = ResizeMode.NoResize;
-        dialog.ShowDialog();
-        return Task.CompletedTask;
+            for (var parent = ItemsControl.ItemsControlFromItemContainer(node) as TreeViewItem; parent != null;
+                 parent = ItemsControl.ItemsControlFromItemContainer(parent) as TreeViewItem)
+            {
+                parent.IsExpanded = true;
+                contentsExpansion[ContentsNodeKey(parent)] = true;
+            }
+            node.BringIntoView();
+            return node;
+        }
+        return null;
     }
 
     private void MoveContentToGroup(string path, string? groupId, bool refresh = true)
@@ -739,7 +752,7 @@ public partial class MainWindow : Window
         string[] moving = paths.Where(path => ContentGroupType(Session, path) == type)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (moving.Length == 0) return;
-        var groups = ContentGroups("spreadsheet").Concat(ContentGroups("vector")).ToArray();
+        var groups = ContentGroups("spreadsheet").Concat(ContentGroups("vector")).Concat(ContentGroups("project_data")).ToArray();
         var movingSet = moving.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var group in groups)
         {
@@ -842,6 +855,8 @@ public partial class MainWindow : Window
         var db = ContentItem("Bancos de dados", CommandIconKind.Database);
         db.ContextMenu = new ContextMenu();
         Menu(db, "Adicionar banco DendroLab…", CommandIconKind.Database, AddBank);
+        Menu(db, "Copiar arquivos para o projeto…", CommandIconKind.Copy, CopyFilesToProject);
+        Menu(db, "Copiar pasta para o projeto…", CommandIconKind.Folder, CopyFolderToProject);
         var gisRoot = ContentItem("GIS", CommandIconKind.Map);
         gisRoot.ContextMenu = new ContextMenu();
         Menu(gisRoot, "Novo mapa base…", CommandIconKind.Map, () => { ShowGisSourceMenu(); return Task.CompletedTask; });
@@ -861,6 +876,8 @@ public partial class MainWindow : Window
             mapNode.ContextMenu = new ContextMenu();
             Menu(mapNode, "Adicionar raster ASCII, TIFF ou shapefile…", CommandIconKind.Add, () => AddGISLayerFiles(id));
             Menu(mapNode, "Abrir mapa", CommandIconKind.Map, () => OpenGIS(id));
+            mapNode.ContextMenu.Items.Add(new Separator());
+            Menu(mapNode, "Remover mapa", CommandIconKind.Remove, () => RemoveGisMap(id));
             gisRoot.Items.Add(mapNode);
             mapNodes[id] = mapNode;
             var sourceNode = ContentItem(GisBasemapSource.FromId(sourceId).Name, CommandIconKind.Map);
@@ -904,11 +921,18 @@ public partial class MainWindow : Window
         string managedPath = Session.Meta.S("database_path");
         if (managedPath.Length > 0)
         {
-            managedBank = ContentItem("Dados do projeto", CommandIconKind.Database);
+            managedBank = ContentItem(Path.GetFileName(Session.Resolve(managedPath)), CommandIconKind.Database);
             managedBank.ToolTip = "Tabelas e histórico salvos em " + Session.FilePath;
             managedBank.ContextMenu = new ContextMenu();
             Menu(managedBank, "Otimizar banco DLB…", CommandIconKind.Settings, () => Execute(CompactProjectBank));
+            AddCreateGroupCommand(managedBank, "project_data");
             db.Items.Add(managedBank);
+            foreach (var group in ContentGroups("project_data"))
+            {
+                var groupNode = CreateContentGroupNode(group);
+                groupNodes[group.S("id")] = groupNode;
+                managedBank.Items.Add(groupNode);
+            }
         }
         var charts = Session.Meta.Arr("charts").OfType<JsonObject>().ToArray();
         var results = Session.Meta.Arr("processing_results").OfType<JsonObject>().ToArray();
@@ -970,8 +994,10 @@ public partial class MainWindow : Window
                 string? groupType = ContentGroupType(Session, path);
                 TreeViewItem parent;
                 if (groupType == "spreadsheet") parent = sheets;
+                else if (groupType == "project_data") parent = managedBank;
                 else if (IsGisLayer(path) && GisMapForLayer(path) is string mapId && mapNodes.TryGetValue(mapId, out var mapNode))
                     parent = groupType == "vector" && vectorNodes.TryGetValue(mapId, out var vectorNode) ? vectorNode : mapNode;
+                else if (IsGisLayer(path)) parent = gisRoot;
                 else parent = managedPath.Length > 0 && Session.Resolve(path).StartsWith(Session.Resolve(managedPath) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
                     ? managedBank : db;
                 string? groupId = groupType == null ? null : GroupForContent(path, groupType);
@@ -986,19 +1012,8 @@ public partial class MainWindow : Window
             if (Session.IsTabular(path) && !missingSource)
             {
                 Menu(item, "Abrir tabela", CommandIconKind.Table, () => OpenTable(path));
-                Menu(item, "Copiar para o projeto…", CommandIconKind.Copy, async () => {
-                    string bank = Session.ProjectWorkFolder();
-                    var options = Session.ExcelOptions(path);
-                    string name = TableTools.SuggestedName(Path.GetFileNameWithoutExtension(path));
-                    for (int n = 2; File.Exists(Path.Combine(bank, name + CompactBankReader.Extension))
-                        || CompactBankFile.Exists(Session.Resolve(Session.ProjectReference(Path.Combine(bank, name + CompactBankReader.Extension)))); n++)
-                        name = TableTools.SuggestedName(Path.GetFileNameWithoutExtension(path)) + "_" + n;
-                    var result = await Task.Run(() => TableTools.Import(new(Session.Resolve(path), options.S("sheet"), (int)options.N("header_row", 1)), bank, name));
-                    // This is a standalone project copy, not a result derived from
-                    // the source. Keep it beside the other project tables in the bank.
-                    await Session.AddTableResult(result);
-                    Log($"{result.Rows:N0} linhas copiadas para o arquivo do projeto.");
-                });
+                if (!Session.IsManagedTable(path))
+                    Menu(item, "Copiar para o projeto…", CommandIconKind.Copy, () => CopyContentsToProject(path));
                 if (Session.IsTabular(path))
                     Menu(item, "Worksheet e cabeçalho…", CommandIconKind.Settings, () => ConfigureExcel(path));
                 Menu(item, "Gráfico de dispersão…", CommandIconKind.Chart, () => OpenChart(path, false));
@@ -1011,8 +1026,10 @@ public partial class MainWindow : Window
                 Menu(item, "Testes estatísticos…", CommandIconKind.Statistics, () => OpenStatistics(false, path));
             }
             string? itemGroupType = ContentGroupType(Session, path);
+            if (IsGisLayer(path) && !missingSource)
+                Menu(item, "Copiar para o projeto…", CommandIconKind.Copy, () => CopyContentsToProject(path));
             if (Path.GetExtension(path).Equals(".shp", StringComparison.OrdinalIgnoreCase) && !missingSource)
-                Menu(item, "Clip…", CommandIconKind.SaveAs, () => ClipLayer(path));
+                Menu(item, "Clip…", CommandIconKind.Clip, () => ClipLayer(path));
             if (itemGroupType == "vector" && !missingSource)
             {
                 Menu(item, "Simbologia…", CommandIconKind.Settings, async () =>
@@ -1024,7 +1041,7 @@ public partial class MainWindow : Window
                 Menu(item, "Abrir no mapa", CommandIconKind.Map, () => OpenGISForLayer(path));
             }
             if (!missingSource && Session.Meta.Arr("sampling_results").Any(result => result.S("path") == path))
-                Menu(item, "Exportar amostragem…", CommandIconKind.SaveAs, () => ExportSamplingContent(path));
+                Menu(item, "Exportar amostragem…", CommandIconKind.Export, () => ExportSamplingContent(path));
             if (IsRasterPath(path) && !missingSource)
             {
                 Menu(item, "Abrir no mapa", CommandIconKind.Map, () => OpenGISForLayer(path));
@@ -1044,9 +1061,9 @@ public partial class MainWindow : Window
                 if (Path.GetExtension(path).Equals(".asc", StringComparison.OrdinalIgnoreCase))
                     Menu(item, "Salvar como GeoTIFF…", CommandIconKind.SaveAs, () => ExportAsciiGeoTiff(path));
                 if (Path.GetExtension(path) is string ext && (ext.Equals(".asc", StringComparison.OrdinalIgnoreCase) || ext.Equals(".tif", StringComparison.OrdinalIgnoreCase) || ext.Equals(".tiff", StringComparison.OrdinalIgnoreCase)))
-                    Menu(item, "Clip…", CommandIconKind.SaveAs, () => ClipLayer(path));
+                    Menu(item, "Clip…", CommandIconKind.Clip, () => ClipLayer(path));
             }
-            if ((itemGroupType is "spreadsheet" or "vector") && !processingOutput) AddMoveToGroupMenu(item, path, itemGroupType);
+            if ((itemGroupType is "spreadsheet" or "vector" or "project_data") && !processingOutput) AddMoveToGroupMenu(item, path, itemGroupType);
             item.ContextMenu.Items.Add(new Separator());
             Menu(item, "Renomear", CommandIconKind.Rename, () =>
             {
@@ -1415,6 +1432,14 @@ public partial class MainWindow : Window
     private void ContentsTreeRightMouseDown(object sender, MouseButtonEventArgs e)
     {
         var node = TreeItemFromSource(e.OriginalSource);
+        if (node?.Tag is GisMapReference)
+        {
+            selectedContentPaths.Clear();
+            contentSelectionAnchorPath = null;
+            node.IsSelected = true;
+            UpdateContentSelectionVisuals();
+            return;
+        }
         if (node?.Tag is not string path || !Session.Files.Contains(path, StringComparer.OrdinalIgnoreCase))
             return;
         if (!selectedContentPaths.Contains(path))
@@ -1430,8 +1455,8 @@ public partial class MainWindow : Window
     private static CommandIcon ContentMenuIcon(CommandIconKind kind) => new()
     {
         Kind = kind,
-        Width = 17,
-        Height = 17,
+        Width = CommandIcon.MenuSize,
+        Height = CommandIcon.MenuSize,
     };
 
     private void Menu(TreeViewItem item, string title, CommandIconKind iconKind, Func<Task> action)
@@ -1785,6 +1810,29 @@ public partial class MainWindow : Window
         ShowTools();
     }
 
+    private Task RemoveGisMap(string id)
+    {
+        var map = FindGisMap(id);
+        if (map == null) return Task.CompletedTask;
+        string name = map.S("name", "Mapa");
+        int layerCount = map.Arr("layers").Count;
+        string message = $"Remover '{name}' dos Conteúdos? Isso remove a configuração do mapa e a associação de {layerCount:N0} camada(s). Os arquivos e as referências dessas camadas continuarão no projeto, disponíveis em GIS.";
+        if (!ConfirmRemoval(message, "mapa")) return Task.CompletedTask;
+
+        Session.Meta.Arr("gis_maps").Remove(map);
+        Session.Meta["gis_maps_initialized"] = true;
+        selectedContentPaths.Clear();
+        contentSelectionAnchorPath = null;
+        gisViews.TryGetValue(id, out var view);
+        CloseDocument("gis:" + id);
+        gisViews.Remove(id);
+        view?.Dispose();
+        Session.Touch();
+        RefreshTree();
+        Log($"Mapa '{name}' removido dos Conteúdos. As camadas foram preservadas no projeto.");
+        return Task.CompletedTask;
+    }
+
     private async Task CompactProjectBank()
     {
         string bank = Session.Resolve(Session.Meta.S("database_path"));
@@ -2067,6 +2115,7 @@ public partial class MainWindow : Window
             }
             existing.Title = title;
             existing.IsActive = true;
+            UpdateTableRibbon(existing, selectTableTab: existing.IsSelected);
             AttachChartPanels(content as ChartWorkspace);
             UpdateDocumentNavigator();
             return existing;
@@ -2080,6 +2129,8 @@ public partial class MainWindow : Window
         documents[key] = doc;
         doc.IsSelectedChanged += (_, _) =>
         {
+            if (!suppressDocumentSelection && doc.IsSelected)
+                UpdateTableRibbon(doc, selectTableTab: true);
             if (!suppressDocumentSelection && doc.IsSelected) AttachChartPanels(doc.Content as ChartWorkspace);
             if (
                 !suppressDocumentSelection
@@ -2096,10 +2147,12 @@ public partial class MainWindow : Window
             {
                 documents.Remove(key);
                 documentSelection.Remove(key);
+                UpdateTableRibbon(documents.Values.FirstOrDefault(item => item.IsSelected));
                 UpdateDocumentNavigator();
             }
         };
         doc.IsActive = true;
+        UpdateTableRibbon(doc, selectTableTab: doc.IsSelected);
         AttachChartPanels(content as ChartWorkspace);
         UpdateDocumentNavigator();
         return doc;
@@ -2408,7 +2461,7 @@ public partial class MainWindow : Window
 
     private void HistoryClick(object s, RoutedEventArgs e) => HistoryPane.Show();
 
-    private void ClearHistoryClick(object s, RoutedEventArgs e) => HistoryText.Clear();
+    private void ClearHistoryClick(object s, RoutedEventArgs e) { HistoryText.Clear(); historyCharacters = 0; }
 
     private async void AddDataClick(object sender, RoutedEventArgs e)
     {
@@ -2458,7 +2511,12 @@ public partial class MainWindow : Window
         }
         var selected = documents.FirstOrDefault(pair => pair.Value.IsSelected);
         if (selected.Key != null && documentSelection.TryGetValue(selected.Key, out var activate))
+        {
+            UpdateTableRibbon(selected.Value, selectTableTab: selected.Value.IsSelected);
             activate();
+        }
+        else
+            UpdateTableRibbon(selected.Value);
     }
 
     private void ContentSearchChanged(object s, TextChangedEventArgs e)
@@ -2613,11 +2671,11 @@ public partial class MainWindow : Window
                     "Isolation Forest" => CommandIconKind.Anomaly,
                     "K-means" => CommandIconKind.KMeans,
                     "Imagens NOAA" => CommandIconKind.Satellite,
-                    "Clip" => CommandIconKind.SaveAs,
-                    "Mosaicar GeoTIFFs" => CommandIconKind.Merge,
-                    "Definir EPSG de GeoTIFF" => CommandIconKind.Map,
+                    "Clip" => CommandIconKind.Clip,
+                    "Mosaicar GeoTIFFs" => CommandIconKind.RasterMosaic,
+                    "Definir EPSG de GeoTIFF" => CommandIconKind.CoordinateSystem,
                     "Pré-processamento LiDAR" => CommandIconKind.LidarPreprocessing,
-                    "Detecção de árvores individuais (ITS)" => CommandIconKind.LidarPreprocessing,
+                    "Detecção de árvores individuais (ITS)" => CommandIconKind.TreeDetection,
                     "Desvio padrão da elevação" => CommandIconKind.RasterStdDev,
                     "Média cúbica da elevação" => CommandIconKind.RasterCubicMean,
                     "Predição de volume LiDAR" => CommandIconKind.VolumePrediction,
@@ -2975,7 +3033,7 @@ public partial class MainWindow : Window
         back.Style = (Style)FindResource("ToolBackButton");
         back.ToolTip = "Voltar às ferramentas";
         System.Windows.Automation.AutomationProperties.SetName(back, "Voltar às ferramentas");
-        back.Content = new CommandIcon { Kind = CommandIconKind.ArrowLeft, Width = 18, Height = 18 };
+        back.Content = new CommandIcon { Kind = CommandIconKind.ArrowLeft, Width = CommandIcon.ActionSize, Height = CommandIcon.ActionSize };
         DockPanel.SetDock(back, Dock.Left);
         header.Children.Add(back);
         var label = Ui.Text(title, 21);
@@ -3065,7 +3123,7 @@ public partial class MainWindow : Window
                 });
             }
         }
-        var browser = new TableBrowser(this, source, path);
+        var browser = new TableBrowser(this, source, path, useRibbonActions: true);
         await browser.Load();
         Document("table:" + path + (sheet == null ? "" : ":" + sheet),
             "Tabela · " + (sheet ?? Session.ContentName(path)), browser);
@@ -3192,6 +3250,14 @@ public partial class MainWindow : Window
                 CompleteInlineContentRename(commit: false);
                 return;
             }
+        }
+        if (e.Key == Key.Delete && ContentsTree.SelectedItem is TreeViewItem { Tag: GisMapReference selectedMap })
+        {
+            e.Handled = true;
+            selectedContentPaths.Clear();
+            contentSelectionAnchorPath = null;
+            await Execute(() => RemoveGisMap(selectedMap.Id));
+            return;
         }
         if (e.Key == Key.Delete && selectedContentPaths.Count > 0)
         {

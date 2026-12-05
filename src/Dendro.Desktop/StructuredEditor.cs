@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Text.RegularExpressions;
+using Dendro.Core.NeuralNetworks;
 
 namespace Dendro.Desktop;
 
@@ -15,6 +16,7 @@ internal sealed class StructuredEditor : ScrollViewer
     private readonly bool iconArrayActions;
     private readonly Func<Task<(string Path, string Sheet)?>>? spreadsheetPicker;
     private readonly Dictionary<string, TextBox> fields = new();
+    private TextBox? generalModelPathInput;
     private readonly List<Action> commit = new();
     private static readonly Dictionary<string, string> Labels = new()
     {
@@ -52,9 +54,9 @@ internal sealed class StructuredEditor : ScrollViewer
         ["estatisticas"] = "Estatísticas",
         ["comparativo_ifc"] = "Comparação IFC",
         ["saida"] = "Relatório de saída",
-        ["features"] = "Variáveis da RNA",
+        ["features"] = "Entradas da RNA",
         ["estatisticas_parcela"] = "Estatísticas por parcela",
-        ["variaveis_customizadas"] = "Parâmetros avançados",
+        ["variaveis_customizadas"] = "Variáveis derivadas",
         ["h_mode"] = "Modo de altura",
         ["periodo_estatisticas"] = "Agrupar estatísticas da RNA por",
         ["modelo_geral"] = "Modelo geral (ZIP)",
@@ -202,6 +204,7 @@ internal sealed class StructuredEditor : ScrollViewer
             {
                 var section = InlineSection(Label(key));
                 var editor = new StructuredEditor(generalModel.DeepClone(), "modelo_geral", growthInputs);
+                editor.fields.TryGetValue("caminho", out generalModelPathInput);
                 section.Children.Add(editor);
                 form.Children.Add(section);
                 commit.Add(() => obj[key] = editor.Read());
@@ -244,6 +247,29 @@ internal sealed class StructuredEditor : ScrollViewer
             }
             if (v is JsonObject || v is JsonArray)
             {
+                if (fieldName == "ajuste_altura" && key == "variaveis_customizadas" && v is JsonArray derivedVariables)
+                {
+                    var section = InlineSection(Label(key));
+                    Ui.AddHelp(section, "Cadastre aqui colunas calculadas que serão usadas como entradas do modelo. Os nomes e as categorias esperadas vêm do arquivo do modelo; use a leitura das entradas abaixo para consultá-los.");
+                    section.Children.Add(Ui.Button($"Configurar variáveis derivadas ({derivedVariables.Count})…", () =>
+                    {
+                        var editor = new StructuredEditor(obj[key]!.DeepClone(), key, growthInputs);
+                        var window = Ui.Dialog(Label(key), Ui.WithToolbar(editor, Ui.Button("Aplicar", () => { })));
+                        var apply = ((WrapPanel)((DockPanel)window.Content).Children[0]).Children.OfType<Button>().First();
+                        apply.Click += (_, _) =>
+                        {
+                            try
+                            {
+                                obj[key] = editor.Read();
+                                window.Close();
+                            }
+                            catch (Exception ex) { Ui.Error(ex); }
+                        };
+                        window.ShowDialog();
+                    }));
+                    form.Children.Add(section);
+                    continue;
+                }
                 if (
                     v is JsonObject
                     && (
@@ -417,7 +443,30 @@ internal sealed class StructuredEditor : ScrollViewer
     private void BuildFeatureSelector(Panel form, JsonObject parent, JsonArray selectedFeatures)
     {
         var section = InlineSection("Variáveis utilizadas pela RNA");
-        Ui.AddHelp(section, "Escolha uma variável sugerida ou digite o nome de uma coluna ou variável derivada. A variável precisa existir após o processamento.");
+        Ui.AddHelp(section, "As entradas numéricas, categóricas e os níveis aceitos são definidos pelo arquivo do modelo. Leia esse arquivo para preencher a lista e consultar as categorias; variáveis derivadas são configuradas separadamente logo acima.");
+        var modelInfo = Ui.Text("As entradas do modelo ainda não foram lidas.", 12);
+        modelInfo.TextWrapping = TextWrapping.Wrap;
+        modelInfo.Margin = new Thickness(0, 2, 0, 8);
+        modelInfo.Foreground = System.Windows.Media.Brushes.DimGray;
+        void ShowModelInfo(NeuralModel model)
+        {
+            var details = new List<string>();
+            if (model.Numerical.Length > 0) details.Add("Numéricas: " + string.Join(", ", model.Numerical));
+            if (model.Categorical.Length > 0)
+            {
+                var categories = model.Categorical.Select((name, index) =>
+                {
+                    string levels = index < model.Categories.Length && model.Categories[index].Length > 0
+                        ? string.Join(", ", model.Categories[index])
+                        : "níveis registrados no modelo";
+                    return $"{name}: {levels}";
+                });
+                details.Add("Categóricas (níveis aceitos): " + string.Join("; ", categories));
+            }
+            modelInfo.Text = details.Count == 0
+                ? "O arquivo não declarou entradas numéricas ou categóricas."
+                : string.Join(Environment.NewLine, details);
+        }
         var features = selectedFeatures.Select(n => n?.Display() ?? "").Where(s => s.Length > 0).ToList();
         var suggestions = features
             .Concat((parent["estatisticas_parcela"] as JsonArray ?? []).OfType<JsonObject>().Select(s => s.S("nome")))
@@ -455,6 +504,23 @@ internal sealed class StructuredEditor : ScrollViewer
             list.ItemsSource = features.ToArray();
             if (features.Count > 0) list.SelectedIndex = Math.Min(index, features.Count - 1);
         });
+        var readModel = Ui.AsyncButton("Ler entradas do modelo ZIP", async () =>
+        {
+            string path = generalModelPathInput?.Text.Trim()
+                ?? (parent["modelo_geral"] as JsonObject)?.S("caminho")
+                ?? "";
+            if (string.IsNullOrWhiteSpace(path))
+                throw new InvalidOperationException("Informe o caminho do modelo geral antes de ler as entradas.");
+            var model = await Task.Run(() => NeuralModel.Load(path));
+            features.Clear();
+            features.AddRange(model.Numerical.Concat(model.Categorical));
+            list.ItemsSource = features.ToArray();
+            if (features.Count > 0) list.SelectedIndex = 0;
+            ShowModelInfo(model);
+        });
+        readModel.Margin = new Thickness(0, 0, 0, 8);
+        section.Children.Add(readModel);
+        section.Children.Add(modelInfo);
         var row = new DockPanel();
         add.Margin = new Thickness(6, 0, 0, 0);
         DockPanel.SetDock(add, Dock.Right);

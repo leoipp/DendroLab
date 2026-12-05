@@ -21,6 +21,7 @@ public sealed class NeuralModel
     public string[] Categorical { get; private set; } = [];
     public string[][] Categories { get; private set; } = [];
     private Dictionary<string, int>[] CategoryIndexes { get; set; } = [];
+    private Dictionary<string, int>[] NormalizedCategoryIndexes { get; set; } = [];
     public List<DenseLayer> Layers { get; } = [];
     public double[] Mean { get; private set; } = [];
     public double[] Scale { get; private set; } = [];
@@ -385,6 +386,18 @@ public sealed class NeuralModel
             for (int i = 0; i < categories.Length; i++) indexes.TryAdd(categories[i], i);
             return indexes;
         }).ToArray();
+        NormalizedCategoryIndexes = Categories.Select(categories =>
+        {
+            var indexes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var ambiguous = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < categories.Length; i++)
+            {
+                string value = categories[i].Trim();
+                if (value.Length > 0 && !indexes.TryAdd(value, i)) ambiguous.Add(value);
+            }
+            foreach (string value in ambiguous) indexes.Remove(value);
+            return indexes;
+        }).ToArray();
     }
 
     private void EncodeCategories(double[] vector, int offset, string[] values)
@@ -394,7 +407,15 @@ public sealed class NeuralModel
         Array.Clear(vector, offset, count);
         for (int column = 0; column < Categories.Length; column++)
         {
-            if (CategoryIndexes[column].TryGetValue(values[column], out int index))
+            string value = values[column];
+            if (!CategoryIndexes[column].TryGetValue(value, out int index)
+                && !CategoryIndexes[column].TryGetValue(value.Trim(), out index)
+                && !NormalizedCategoryIndexes[column].TryGetValue(value.Trim(), out index))
+            {
+                offset += Categories[column].Length;
+                continue;
+            }
+            else
                 vector[offset + index] = 1;
             offset += Categories[column].Length;
         }

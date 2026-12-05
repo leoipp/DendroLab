@@ -25,6 +25,10 @@ public static class ChartExport
             .ToArray();
         var clean = new DataTable(names);
         var removed = new DataTable(names);
+        int coefficientCount = fits.OfType<JsonObject>()
+            .Select(fit => (int)fit.N("parameters"))
+            .DefaultIfEmpty(4)
+            .Max();
         var summary = new DataTable([
             "Estrato",
             "Modelo",
@@ -33,10 +37,7 @@ public static class ChartExport
             "Fronteira",
             "Fórmula",
             "N",
-            "b0",
-            "b1",
-            "b2",
-            "b3",
+            .. Enumerable.Range(0, coefficientCount).Select(i => "b" + i),
             "R2",
             "R2_ajustado",
             "RMSE",
@@ -79,10 +80,9 @@ public static class ChartExport
                 removed.Set(0, cols + 4 + m * 2, $"EST_M{m + 1}");
                 clean.Set(0, cols + 5 + m * 2, $"RES_ABS_M{m + 1}");
                 removed.Set(0, cols + 5 + m * 2, $"RES_ABS_M{m + 1}");
-                var formula = new Formula(
-                    fit.S("formula"),
-                    ["b0", "b1", "b2", "b3", "x", "x1", "x2", "x3", "t"]
-                );
+                var formula = new Formula(fit.S("formula"),
+                    Enumerable.Range(0, (int)fit.N("parameters")).Select(i => "b" + i)
+                        .Concat(["x", "x1", "x2", "x3", "t"]));
                 double EvaluateAt(double age) => formula.Evaluate(s => s switch
                 {
                     "x" or "x1" or "t" => age,
@@ -105,7 +105,7 @@ public static class ChartExport
         }
         foreach (var fit in fits)
         {
-            summary.Add(
+            var values = new List<object?> {
                 fit.S("group"),
                 fit.S("model"),
                 fit.S("objective_name", "MQO"),
@@ -113,10 +113,10 @@ public static class ChartExport
                 Side((int)fit.N("frontier")),
                 fit.S("formula"),
                 fit.N("n"),
-                fit.B("converged") ? fit.N("b0") : double.NaN,
-                fit.B("converged") && fit.N("parameters") > 1 ? fit.N("b1") : double.NaN,
-                fit.B("converged") && fit.N("parameters") > 2 ? fit.N("b2") : double.NaN,
-                fit.B("converged") && fit.N("parameters") > 3 ? fit.N("b3") : double.NaN,
+            };
+            values.AddRange(Enumerable.Range(0, coefficientCount).Select(i =>
+                (object?)(fit.B("converged") && fit.N("parameters") > i ? fit.N("b" + i) : double.NaN)));
+            values.AddRange(new object?[] {
                 fit.N("r2", double.NaN),
                 fit.N("adj", double.NaN),
                 fit.N("rmse", double.NaN),
@@ -134,7 +134,8 @@ public static class ChartExport
                 fit.N("initial_objective", double.NaN),
                 fit.N("objective", double.NaN),
                 fit.S("termination_reason")
-            );
+            });
+            summary.Add(values.ToArray());
         }
         foreach (var p in chart["frontier_points"] as JsonArray ?? [])
             frontier.Add(p.S("group"), Side((int)p.N("side")), p.N("x"), p.N("y"));

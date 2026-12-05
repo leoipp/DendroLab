@@ -8,7 +8,7 @@ using Dendro.Core.Tabular;
 
 namespace Dendro.Desktop;
 
-internal sealed class TaperModelsView : DockPanel
+internal sealed class TaperModelsView : DockPanel, IContextRibbonActions
 {
     private sealed record Source(string Path, TableSource Table, string Label);
     private readonly MainWindow owner;
@@ -19,31 +19,27 @@ internal sealed class TaperModelsView : DockPanel
     private readonly TaperModel[] taperModels;
     private readonly DataGrid catalog=new();
     private readonly Button exportSavedButton, exportCatalogButton, removeSavedButton;
+    private readonly StackPanel ribbonActions=new(){Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
     private readonly TextBlock status=Ui.Text("");
     private readonly TextBlock catalogStatus=Ui.Text("");
     private Source[] sources=[];
+    private readonly bool catalogOnly;
     private bool loading, initialized;
+    public bool UseRibbonActions=>catalogOnly;
+    public string RibbonTabHeader=>"Tabela";
     internal TaperModelsView(MainWindow owner,ProjectSession session, bool catalogOnly = false)
     {
-        this.owner=owner;this.session=session;
+        this.owner=owner;this.session=session;this.catalogOnly=catalogOnly;
         taperModels=TaperAdjustment.ReadModels(session.Data!);
         Background=System.Windows.Media.Brushes.White;
         LastChildFill=true;
-        FrameworkElement header;
-        if(catalogOnly)
-        {
-            var catalogHeader=new StackPanel{Margin=new Thickness(8,6,8,4)};
-            catalogHeader.Children.Add(Ui.Text("Ajustes salvos de taper",22));
-            Ui.AddHelp(catalogHeader,"Catálogo do projeto para os ajustes de afilamento. Use Exportar tabela para salvar o catálogo inteiro; selecione uma linha para exportar os dados do ajuste ou removê-lo. Salve modelos pelo menu de contexto dos resultados.");
-            header=catalogHeader;
-        }
-        else
+        if(!catalogOnly)
         {
             var toolHeader=owner.ToolHeader("Ajuste de taper");
             toolHeader.Margin=new Thickness(10,8,10,5);
-            header=toolHeader;
+            DockPanel.SetDock(toolHeader,Dock.Top);
+            Children.Add(toolHeader);
         }
-        DockPanel.SetDock(header, Dock.Top); Children.Add(header);
         var form=Ui.Form();
         form.Children.Add(Ui.Text("Ajuste o diâmetro ao longo do fuste a partir de dados de cubagem. DAP e d em cm; H e h em metros.",13));
         Ui.Section(form,"Dados de cubagem");
@@ -64,13 +60,10 @@ internal sealed class TaperModelsView : DockPanel
         var footer=Ui.IconActionFooter(Ui.AsyncButton("Ajustar modelos",()=>owner.Execute(Run),Ui.ActionEmphasis.Primary));
         DockPanel.SetDock(footer,Dock.Bottom);host.Children.Add(footer);host.Children.Add(Ui.Scroll(form));
         var saved=new DockPanel();
-        var actions=new WrapPanel{Margin=new Thickness(8,1,8,4)};
-        exportCatalogButton=Ui.IconButton("Exportar tabela XLSX",CommandIconKind.Export,()=>_=owner.Execute(()=>TableGridExport.Export(owner,catalog,"Ajustes_salvos_de_taper.xlsx")));
-        exportSavedButton=Ui.IconButton("Exportar ajuste selecionado para XLSX",CommandIconKind.Export,()=>_=owner.Execute(ExportSaved));
-        removeSavedButton=Ui.IconButton("Remover ajuste selecionado",CommandIconKind.Remove,()=>_=owner.Execute(RemoveSaved));
-        actions.Children.Add(exportCatalogButton);
-        actions.Children.Add(exportSavedButton);actions.Children.Add(removeSavedButton);
-        DockPanel.SetDock(actions,Dock.Top);saved.Children.Add(actions);
+        exportCatalogButton=ContextRibbonActions.Action(owner,"Exportar",CommandIconKind.Export,()=>_=owner.Execute(()=>TableGridExport.Export(owner,catalog,"Ajustes_salvos_de_taper.xlsx")));
+        exportSavedButton=ContextRibbonActions.Action(owner,"Exportar",CommandIconKind.Export,()=>_=owner.Execute(ExportSaved));
+        removeSavedButton=ContextRibbonActions.Action(owner,"Excluir selecionados",CommandIconKind.Remove,()=>_=owner.Execute(RemoveSaved));
+        ribbonActions.Children.Add(ContextRibbonActions.Group(owner,"Catálogo",exportCatalogButton,exportSavedButton,removeSavedButton));
         catalogStatus.Margin=new Thickness(8,4,8,8);DockPanel.SetDock(catalogStatus,Dock.Bottom);saved.Children.Add(catalogStatus);
         catalog.AutoGenerateColumns=false;catalog.IsReadOnly=true;catalog.CanUserAddRows=false;catalog.SelectionMode=DataGridSelectionMode.Single;catalog.SelectionUnit=DataGridSelectionUnit.FullRow;catalog.MinColumnWidth=75;catalog.RowHeight=32;catalog.EnableColumnVirtualization=false;
         DataGridClipboard.Attach(catalog);
@@ -84,6 +77,8 @@ internal sealed class TaperModelsView : DockPanel
         Unloaded+=(_,_)=>session.Changed-=SessionChanged;
         RefreshCatalog();
     }
+    public void AttachRibbonActions(Panel target)=>ContextRibbonActions.Attach(ribbonActions,target);
+    public void DetachRibbonActions()=>ContextRibbonActions.Detach(ribbonActions);
     internal async Task Initialize()
     {
         try
@@ -154,7 +149,7 @@ internal sealed class TaperModelsView : DockPanel
         int count=session.Meta.Arr("taper_fits").Count;
         catalogStatus.Text=count==0
             ? "Nenhum ajuste salvo. Nos resultados, clique com o botão direito em um ajuste OK para salvá-lo no projeto."
-            : $"{count:N0} ajuste(s) salvo(s) no projeto. Selecione uma linha para exportar os dados ou remover o ajuste.";
+            : $"{count:N0} ajuste(s) salvo(s) no projeto. Selecione uma linha para exportar os dados ou excluir o ajuste.";
         UpdateCatalogActions();
     }
     private void SessionChanged()
@@ -191,8 +186,8 @@ internal sealed class TaperModelsView : DockPanel
         string id=row["ID"].ToString()??"";
         var fit=session.Meta.Arr("taper_fits").OfType<JsonObject>().FirstOrDefault(item=>item.S("id")==id);
         if(fit==null)return Task.CompletedTask;
-        if(!Ui.Confirm("Remover ajuste salvo de taper",$"Remover {fit.S("name")} · {fit.S("group")} do catálogo?","Remover",true))return Task.CompletedTask;
-        session.Meta.Arr("taper_fits").Remove(fit);session.Touch();RefreshCatalog();owner.Log("Ajuste removido do catálogo de taper.");
+        if(!Ui.Confirm("Excluir ajuste salvo de taper",$"Excluir {fit.S("name")} · {fit.S("group")} do catálogo?","Excluir",true))return Task.CompletedTask;
+        session.Meta.Arr("taper_fits").Remove(fit);session.Touch();RefreshCatalog();owner.Log("Ajuste excluído do catálogo de taper.");
         return Task.CompletedTask;
     }
 }

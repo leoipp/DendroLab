@@ -103,6 +103,10 @@ public static class HeightProcessor
             }
         }
 
+        public Calibration Bias() => Count == 0
+            ? new()
+            : new(1, (TargetSum - PredictionSum) / Count);
+
         public Calibration Fit(JsonNode? config)
         {
             int n = Count;
@@ -288,12 +292,14 @@ public static class HeightProcessor
         progress?.Invoke(28, "RNA concluída; ajustando calibração por lote e ano…");
 
         var localFits = new Calibration[localSums.Length];
+        var localBiasFits = new Calibration[localSums.Length];
         var methodNames = new string[localSums.Length];
         for (int group = 0; group < localSums.Length; group++)
         {
             if ((group & 255) == 0) cancellation.ThrowIfCancellationRequested();
             Calibration fit = localSums[group].Fit(fineTuneConfig);
             localFits[group] = fit;
+            localBiasFits[group] = localSums[group].Bias();
             methodNames[group] = fit.Method switch { 3 => "FINETUNE", 1 => "BIAS", _ => "MODEL_GENERAL" };
             if ((group & 255) == 255)
                 progress?.Invoke(29, $"Ajuste fino: {group + 1:N0} de {localSums.Length:N0} grupos lote/ano…");
@@ -301,6 +307,7 @@ public static class HeightProcessor
 
         progress?.Invoke(29, "Recalculando alturas com a calibração por lote e ano…");
         var estimated = new double[rowCount];
+        var estimateMethods = new byte[rowCount];
         processedRows = 0;
         Parallel.For(1, rowCount, options,
             () => new PredictionState(model, numericalColumns.Length, categoricalColumns.Length, hiddenWidth),
@@ -322,7 +329,22 @@ public static class HeightProcessor
                 ImputeMissingHeightSummaries(model, state.Numerical);
                 double prediction = model.Predict(state.Numerical, state.Categorical,
                     state.Workspace, state.Hidden);
-                estimated[row] = localFits[rowGroups[row]].Predict(prediction, state.Hidden);
+                int group = rowGroups[row];
+                Calibration fit = localFits[group];
+                double calibrated = fit.Predict(prediction, state.Hidden);
+                int method = fit.Method;
+                if (!(calibrated > 0) && method == 3)
+                {
+                    calibrated = localBiasFits[group].Predict(prediction, state.Hidden);
+                    method = 1;
+                }
+                if (!(calibrated > 0) && method == 1)
+                {
+                    calibrated = prediction;
+                    method = 0;
+                }
+                estimated[row] = double.IsFinite(calibrated) && calibrated > 0 ? calibrated : double.NaN;
+                estimateMethods[row] = (byte)method;
                 if (++state.PendingRows >= 8192)
                 {
                     int batch = state.PendingRows;
@@ -342,6 +364,8 @@ public static class HeightProcessor
             double observed = heightView?.Number(row) ?? input.Number(row, heightColumn);
             double prediction = estimated[row];
             double dap = dapView?.Number(row) ?? input.Number(row, dapColumn);
+            if (dap > 0 && !(observed > 0) && !(double.IsFinite(prediction) && prediction > 0))
+                throw InvalidHeightPrediction(input, row, dap, "RNA, viés e modelo geral produziram altura não positiva ou inválida.");
             double height = dap > 0
                 ? observed > 0 ? observed : prediction
                 : 0;
@@ -349,8 +373,7 @@ public static class HeightProcessor
             input.Set(row, estimatedColumn, prediction);
             input.Set(row, finalColumn, height);
             input.Set(row, heightColumn, height);
-            int group = rowGroups[row];
-            input.Set(row, methodColumn, methodNames[group]);
+            input.Set(row, methodColumn, methodNames[estimateMethods[row]]);
         }
     }
 
@@ -444,15 +467,24 @@ public static class HeightProcessor
         {
             double measured = observed[r],
                 prediction = predictions[r],
-                dap = input.Number(r, dc),
-                height = dap > 0
-                    ? measured > 0 ? measured : prediction
-                    : 0;
+                dap = input.Number(r, dc);
+            if (dap > 0 && !(measured > 0) && !(double.IsFinite(prediction) && prediction > 0))
+                throw InvalidHeightPrediction(input, r, dap, "O modelo geral da RNA produziu altura não positiva ou inválida.");
+            double validPrediction = double.IsFinite(prediction) && prediction > 0 ? prediction : double.NaN;
+            double height = dap > 0 ? measured > 0 ? measured : validPrediction : 0;
             input.Set(r, obs, measured);
-            input.Set(r, est, prediction);
+            input.Set(r, est, validPrediction);
             input.Set(r, final, height);
             input.Set(r, hc, height);
             input.Set(r, method, "MODEL_GENERAL");
         }
+    }
+
+    private static InvalidDataException InvalidHeightPrediction(DataTable input, int row, double dap, string reason)
+    {
+        string lot = input.Column("Lote") >= 0 ? input.Text(row, input.Require("Lote")) : "";
+        string year = input.Column("Ano_Medicao") >= 0 ? input.Text(row, input.Require("Ano_Medicao")) : "";
+        string context = string.Join(" · ", new[] { lot, year }.Where(value => value.Length > 0));
+        return new InvalidDataException($"Altura estimada inválida na linha {row + 1} (DAP={dap:G8}{(context.Length > 0 ? "; lote/ano=" + context : "")}). {reason} Alturas observadas positivas foram preservadas.");
     }
 }

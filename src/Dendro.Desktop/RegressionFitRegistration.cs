@@ -12,7 +12,7 @@ internal static class RegressionFitRegistration
     public static Task Open(MainWindow owner, ProjectSession session, JsonObject chart, JsonObject fit)
     {
         if (!CanRegister(fit))
-            throw new InvalidOperationException("Salve apenas um ajuste convergido com 1 a 3 variáveis e 1 a 4 coeficientes.");
+            throw new InvalidOperationException($"Salve apenas um ajuste convergido com 1 a 3 variáveis e até {RegressionEngine.MaximumParameters} coeficientes.");
         string defaultName = fit.S("model", "Modelo")
             + (fit.S("group") is "" or "Global" ? "" : " · " + fit.S("group"));
         var id = Ui.Input(ChartView.DefaultEquationId(chart, 64));

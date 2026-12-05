@@ -634,6 +634,14 @@ public sealed class InventoryProcessor
                 dap = input.Number(r, c[3]),
                 h = input.Number(r, c[4]),
                 effective = registry.Number(rr, ca);
+            bool invalidDimensions = !double.IsFinite(dap) || !double.IsFinite(h);
+            if (invalidDimensions)
+            {
+                // A missing/NaN DAP or H is a zero-measure tree: keep the record,
+                // normalize both dimensions, and bypass equations that would return NaN.
+                dap = 0;
+                h = 0;
+            }
             string code = InventoryMath.EquationCode(lot, age, ageLimit),
                 curve = InventoryMath.EquationCode(lot, 0);
             var t = new Tree(
@@ -657,7 +665,7 @@ public sealed class InventoryProcessor
                 double.NaN,
                 VolumeEstimates.Empty, double.NaN, double.NaN
             );
-            bool zeroMeasure = dap == 0 && h == 0;
+            bool zeroMeasure = invalidDimensions || (dap == 0 && h == 0);
             VolumeEstimates estimates = zeroMeasure
                 ? new VolumeEstimates(0, 0, 0, 0)
                 : VolumeEstimates.Empty;
@@ -665,9 +673,8 @@ public sealed class InventoryProcessor
                 .Where(type => modelsByType[type].ContainsKey(code)).ToArray();
             if (codeVolumeTypes.Length == 0)
                 throw new InvalidDataException($"Linha {r + 1}: equação volumétrica {code} não encontrada na configuração.");
-            // A record with both measurements at zero represents no stem volume.
-            // Keep it with explicit zero estimates; partial or missing measurements
-            // still go through model validation and produce a diagnostic.
+            // Missing/non-finite dimensions and explicit zero dimensions represent
+            // no usable stem volume. Keep the row with explicit zero estimates.
             if (!zeroMeasure)
             {
                 foreach (string type in codeVolumeTypes)
@@ -704,7 +711,7 @@ public sealed class InventoryProcessor
             }
             string primaryVolumeType = codeVolumeTypes[0];
             double volume = estimates.Get(primaryVolumeType), commercialVolume = estimates.Vccc;
-            var taperEstimate = taperCalculator?.Calculate(dap / 10, h / 10, taperStratumColumn >= 0 ? input.Text(r, taperStratumColumn) : "");
+            var taperEstimate = zeroMeasure ? null : taperCalculator?.Calculate(dap / 10, h / 10, taperStratumColumn >= 0 ? input.Text(r, taperStratumColumn) : "");
             var eq = modelsByType[primaryVolumeType][code];
             if (double.IsInfinity(volume))
                 throw new InvalidDataException(

@@ -7,7 +7,7 @@ using Dendro.Core.Regression;
 
 namespace Dendro.Desktop;
 
-internal sealed class SiteIndexModelsView : DockPanel
+internal sealed class SiteIndexModelsView : DockPanel, IContextRibbonActions
 {
     private readonly MainWindow owner;
     private readonly ProjectSession session;
@@ -15,6 +15,10 @@ internal sealed class SiteIndexModelsView : DockPanel
     private readonly Button editButton;
     private readonly Button removeButton;
     private readonly Button currentButton;
+    private readonly Button deactivateButton;
+    private readonly StackPanel ribbonActions = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    public bool UseRibbonActions => true;
+    public string RibbonTabHeader => "Tabela";
     private JsonArray Models => session.Meta.Arr("site_index_models");
 
     internal SiteIndexModelsView(MainWindow owner, ProjectSession session)
@@ -22,23 +26,18 @@ internal sealed class SiteIndexModelsView : DockPanel
         this.owner = owner;
         this.session = session;
         LastChildFill = true;
-        var header = new StackPanel { Margin = new Thickness(8, 6, 8, 4) };
-        header.Children.Add(Ui.Text("Índice de sítio", 22));
-        Ui.AddHelp(header, "Catálogo no padrão de Crescimento e produção: ID, modelo, ano, versão vigente, coeficientes, fórmula e entradas. Para adicionar um ajuste, abra o resultado de Ajuste de regressão, clique com o botão direito em um modelo 1P e escolha Salvar como modelo de índice de sítio.");
-        DockPanel.SetDock(header, Dock.Top);
-        Children.Add(header);
 
-        var actions = new WrapPanel { Margin = new Thickness(8, 1, 8, 4) };
-        editButton = Ui.IconButton("Editar modelo selecionado", CommandIconKind.Rename, () => _ = owner.Execute(() => Edit(SelectedModelIndex())));
-        currentButton = Ui.IconButton("Tornar vigente para este ID", CommandIconKind.Activate, () => _ = owner.Execute(ActivateSelected));
-        removeButton = Ui.IconButton("Remover modelos selecionados", CommandIconKind.Remove, () => _ = owner.Execute(RemoveSelected));
-        actions.Children.Add(Ui.IconButton("Exportar tabela XLSX", CommandIconKind.Export,
-            () => _ = owner.Execute(() => TableGridExport.Export(owner, grid, "Modelos_de_indice_de_sitio.xlsx"))));
-        actions.Children.Add(editButton);
-        actions.Children.Add(currentButton);
-        actions.Children.Add(removeButton);
-        DockPanel.SetDock(actions, Dock.Top);
-        Children.Add(actions);
+        editButton = ContextRibbonActions.Action(owner, "Editar selecionado", CommandIconKind.Rename, () => _ = owner.Execute(() => Edit(SelectedModelIndex())));
+        currentButton = ContextRibbonActions.Action(owner, "Tornar vigente", CommandIconKind.Activate, () => _ = owner.Execute(ActivateSelected));
+        deactivateButton = ContextRibbonActions.Action(owner, "Desabilitar vigente", CommandIconKind.Deactivate, () => _ = owner.Execute(DeactivateSelected));
+        removeButton = ContextRibbonActions.Action(owner, "Excluir selecionados", CommandIconKind.Remove, () => _ = owner.Execute(RemoveSelected));
+        ribbonActions.Children.Add(ContextRibbonActions.Group(owner, "Modelo",
+            editButton, currentButton, deactivateButton));
+        ribbonActions.Children.Add(ContextRibbonActions.Separator());
+        ribbonActions.Children.Add(ContextRibbonActions.Group(owner, "Catálogo",
+            removeButton,
+            ContextRibbonActions.Action(owner, "Exportar", CommandIconKind.Export,
+                () => _ = owner.Execute(() => TableGridExport.Export(owner, grid, "Modelos_de_indice_de_sitio.xlsx")))));
 
         grid.AutoGenerateColumns = false;
         grid.IsReadOnly = true;
@@ -65,6 +64,9 @@ internal sealed class SiteIndexModelsView : DockPanel
         Children.Add(grid);
         Refresh();
     }
+
+    public void AttachRibbonActions(Panel target) => ContextRibbonActions.Attach(ribbonActions, target);
+    public void DetachRibbonActions() => ContextRibbonActions.Detach(ribbonActions);
 
     private static DataGridTextColumn Column(string header, string binding, double width) =>
         new() { Header = header, Binding = new System.Windows.Data.Binding(binding), Width = width };
@@ -98,14 +100,30 @@ internal sealed class SiteIndexModelsView : DockPanel
     {
         int index = SelectedModelIndex();
         bool singleSelected = grid.SelectedItems.Count == 1 && index >= 0 && index < Models.Count;
+        int[] selected = SelectedModelIndices();
         editButton.IsEnabled = singleSelected;
-        removeButton.IsEnabled = grid.SelectedItems.Count > 0;
-        currentButton.IsEnabled = singleSelected && !Models[index]!.B("vigente", true);
+        removeButton.IsEnabled = selected.Length > 0;
+        currentButton.IsEnabled = selected.Any(selectedIndex => !Models[selectedIndex]!.B("vigente", true));
+        deactivateButton.IsEnabled = selected.Any(selectedIndex => Models[selectedIndex]!.B("vigente", true));
+        string label = selected.Length > 1 ? "Tornar vigentes as versões selecionadas" : "Tornar vigente para este ID";
+        System.Windows.Automation.AutomationProperties.SetName(currentButton, label);
+        currentButton.ToolTip = selected.Length > 1
+            ? label + ". Ativa uma versão por ID; selecione no máximo uma versão de cada ID."
+            : label;
+        deactivateButton.ToolTip = selected.Length > 1
+            ? "Desabilita a vigência das versões selecionadas."
+            : "Desabilita a vigência desta versão.";
     }
 
     private int SelectedModelIndex() => grid.SelectedItem is DataRowView row
         ? Convert.ToInt32(row.Row["__source_index"], System.Globalization.CultureInfo.InvariantCulture)
         : -1;
+
+    private int[] SelectedModelIndices() => grid.SelectedItems.OfType<DataRowView>()
+        .Select(row => Convert.ToInt32(row.Row["__source_index"], System.Globalization.CultureInfo.InvariantCulture))
+        .Where(index => index >= 0 && index < Models.Count)
+        .Distinct()
+        .ToArray();
 
     private Task Edit(int index)
     {
@@ -196,13 +214,34 @@ internal sealed class SiteIndexModelsView : DockPanel
 
     private Task ActivateSelected()
     {
-        int selectedIndex = SelectedModelIndex();
-        if (selectedIndex < 0 || selectedIndex >= Models.Count) return Task.CompletedTask;
-        string id = Models[selectedIndex]!.S("codigo");
+        int[] selectedIndices = SelectedModelIndices();
+        if (selectedIndices.Length == 0) return Task.CompletedTask;
+        string[] ids = selectedIndices.Select(index => Models[index]!.S("codigo")).ToArray();
+        var duplicateIds = ids.GroupBy(id => id, StringComparer.Ordinal).Where(group => group.Count() > 1)
+            .Select(group => group.Key).ToArray();
+        if (duplicateIds.Length > 0)
+            throw new InvalidOperationException("Selecione apenas uma versão de cada ID. IDs repetidos: " + string.Join(", ", duplicateIds.Take(8))
+                + (duplicateIds.Length > 8 ? $" e mais {duplicateIds.Length - 8:N0}." : "."));
+        var selectedById = selectedIndices.ToDictionary(index => Models[index]!.S("codigo"), index => index, StringComparer.Ordinal);
         for (int i = 0; i < Models.Count; i++)
-            if (Models[i] is JsonObject item && item.S("codigo") == id) item["vigente"] = i == selectedIndex;
+            if (Models[i] is JsonObject item && selectedById.TryGetValue(item.S("codigo"), out int selectedIndex))
+                item["vigente"] = i == selectedIndex;
         session.Touch();
         Refresh();
+        owner.Log($"{selectedIndices.Length:N0} versão(ões) de índice de sítio tornada(s) vigente(s), uma por ID.");
+        return Task.CompletedTask;
+    }
+
+    private Task DeactivateSelected()
+    {
+        int[] selectedIndices = SelectedModelIndices();
+        if (selectedIndices.Length == 0) return Task.CompletedTask;
+        foreach (int index in selectedIndices)
+            if (Models[index] is JsonObject model)
+                model["vigente"] = false;
+        session.Touch();
+        Refresh();
+        owner.Log($"Vigência desabilitada para {selectedIndices.Length:N0} modelo(s) de índice de sítio.");
         return Task.CompletedTask;
     }
 
@@ -216,11 +255,11 @@ internal sealed class SiteIndexModelsView : DockPanel
         if (indices.Length == 0) return Task.CompletedTask;
         string names = string.Join(", ", indices.Take(3).Select(index => Models[index]?.S("name", Models[index]?.S("codigo") ?? "") ?? ""));
         string suffix = indices.Length > 3 ? $" e mais {indices.Length - 3:N0}" : "";
-        if (!Ui.Confirm("Remover modelos de índice de sítio", $"Remover {indices.Length:N0} modelo(s) selecionado(s) do catálogo?\n\n{names}{suffix}", "Remover", true)) return Task.CompletedTask;
+        if (!Ui.Confirm("Excluir modelos de índice de sítio", $"Excluir {indices.Length:N0} modelo(s) selecionado(s) do catálogo?\n\n{names}{suffix}", "Excluir", true)) return Task.CompletedTask;
         foreach (int index in indices) Models.RemoveAt(index);
         session.Touch();
         Refresh();
-        owner.Log($"{indices.Length:N0} modelo(s) removidos do catálogo de índice de sítio.");
+        owner.Log($"{indices.Length:N0} modelo(s) excluídos do catálogo de índice de sítio.");
         return Task.CompletedTask;
     }
 }

@@ -9,6 +9,7 @@ public enum CommandIconKind
     Open,
     Save,
     SaveAs,
+    SaveSettings,
     Settings,
     Volume,
     Growth,
@@ -61,6 +62,7 @@ public enum CommandIconKind
     Satellite,
     Multispectral,
     Activate,
+    Deactivate,
     PairedMeasurements,
     ApplyRegression,
     NeuralNetwork,
@@ -79,10 +81,19 @@ public enum CommandIconKind
     RasterStdDev,
     RasterCubicMean,
     VolumePrediction,
+    TreeDetection,
+    RasterMosaic,
+    CoordinateSystem,
+    Clip,
 }
 
 public sealed class CommandIcon : FrameworkElement
 {
+    public const double RibbonSize = 32;
+    public const double ActionSize = 18;
+    public const double MenuSize = 16;
+    public const double ContentSize = 16;
+    public const double CompactSize = 14;
     public static readonly DependencyProperty TintProperty = DependencyProperty.Register(
         nameof(Tint), typeof(Brush), typeof(CommandIcon),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
@@ -106,16 +117,21 @@ public sealed class CommandIcon : FrameworkElement
         set => SetValue(KindProperty, value);
     }
     private static Brush Frozen(string color) { var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)); brush.Freeze(); return brush; }
-    private static readonly Brush Ink = Frozen("#344257"), Accent = Frozen("#4F64D9");
+    private static readonly Brush Ink = Frozen("#304A60"), Accent = Frozen("#21669D");
     private static readonly Dictionary<CommandIconKind, Brush> Accents = new()
     {
-        [CommandIconKind.Processor] = Frozen("#5B5CE2"), [CommandIconKind.CalculateColumn] = Frozen("#7C4DCE"),
-        [CommandIconKind.CurveComparison] = Frozen("#0891A2"), [CommandIconKind.Anomaly] = Frozen("#D64D73"),
-        [CommandIconKind.Frontier] = Frozen("#169B8A"), [CommandIconKind.Statistics] = Frozen("#8262CE"),
-        [CommandIconKind.Increments] = Frozen("#167DAD"), [CommandIconKind.Remove] = Frozen("#D64D73"),
-        [CommandIconKind.Satellite] = Frozen("#1887B8"), [CommandIconKind.Multispectral] = Frozen("#4B9B50"),
-        [CommandIconKind.LidarPreprocessing] = Frozen("#1887B8"), [CommandIconKind.RasterStdDev] = Frozen("#B95375"), [CommandIconKind.RasterCubicMean] = Frozen("#8B63C7"),
-        [CommandIconKind.VolumePrediction] = Frozen("#277A68"),
+        [CommandIconKind.Processor] = Frozen("#5866A8"), [CommandIconKind.CalculateColumn] = Frozen("#735A9E"),
+        [CommandIconKind.SaveSettings] = Frozen("#23836B"),
+        [CommandIconKind.CurveComparison] = Frozen("#397F89"), [CommandIconKind.Anomaly] = Frozen("#B85C70"),
+        [CommandIconKind.Frontier] = Frozen("#397B70"), [CommandIconKind.Statistics] = Frozen("#715E9B"),
+        [CommandIconKind.Increments] = Frozen("#3C7897"), [CommandIconKind.Remove] = Frozen("#B5535C"),
+        [CommandIconKind.Satellite] = Frozen("#367FA3"), [CommandIconKind.Multispectral] = Frozen("#59835D"),
+        [CommandIconKind.LidarPreprocessing] = Frozen("#4D728A"), [CommandIconKind.RasterStdDev] = Frozen("#A85F72"), [CommandIconKind.RasterCubicMean] = Frozen("#75649B"),
+        [CommandIconKind.VolumePrediction] = Frozen("#39776A"),
+        [CommandIconKind.TreeDetection] = Frozen("#4B7957"),
+        [CommandIconKind.RasterMosaic] = Frozen("#397B91"),
+        [CommandIconKind.CoordinateSystem] = Frozen("#6F6190"),
+        [CommandIconKind.Clip] = Frozen("#A86A43"),
     };
     private static readonly Dictionary<CommandIconKind, string[]> Paths = new()
     {
@@ -126,6 +142,7 @@ public sealed class CommandIcon : FrameworkElement
         [CommandIconKind.Open] = ["M3 7.5 Q3 6 4.5 6 H9 L11 8 H19.5 Q21 8 21 9.5 V10 M3 9 V18.5 Q3 20 4.5 20 H18.5 Q20 20 20.3 18.5 L22 11 H7 L5 18", "M12 4 H19 M16 1.5 L19 4 16 6.5"],
         [CommandIconKind.Save] = ["M4 4.5 Q4 3 5.5 3 H17 L21 7 V19.5 Q21 21 19.5 21 H5.5 Q4 21 4 19.5 Z M8 3 V9 H16 V3 M8 21 V14 H17 V21", "M13.5 5.5 V7"],
         [CommandIconKind.SaveAs] = ["M4 19.5 V4.5 Q4 3 5.5 3 H17 L20 6 V10 M8 3 V9 H16 V3 M4 20 H9 M8 20 V14 H12", "M13 17 L19 11 22 14 16 20 12 21 Z M17.5 12.5 L20.5 15.5"],
+        [CommandIconKind.SaveSettings] = ["M4 5 H14 M4 12 H14 M4 19 H12", "M8 3 V7 M11 10 V14 M7 17 V21 M15 17 L18 20 22 14"],
         [CommandIconKind.Settings] = ["M5 3 V21 M12 3 V21 M19 3 V21", "M3 7 H7 V11 H3 Z M10 14 H14 V18 H10 Z M17 6 H21 V10 H17 Z"],
         [CommandIconKind.Volume] = ["M4 8 L12 4 20 8 V17 L12 21 4 17 Z M4 8 L12 12 20 8 M12 12 V21", "M8 6 L16 10 M16 10 V14"],
         [CommandIconKind.Growth] = ["M4 20 H21 M7 20 V13 M12 20 V8 M17 20 V4", "M4 11 L10 6 14 7 20 2 M16.5 2 H20 V5.5"],
@@ -176,6 +193,7 @@ public sealed class CommandIcon : FrameworkElement
         [CommandIconKind.Undo] = ["M9 14 L4 9 9 4", "M4 9 H13 A7 7 0 1 1 7 15"],
         [CommandIconKind.Restore] = ["M4 12 A8 8 0 1 0 7 5", "M4 3 V8 H9"],
         [CommandIconKind.Activate] = ["M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z", "M7.5 12 L10.5 15 16.5 9"],
+        [CommandIconKind.Deactivate] = ["M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z", "M7.5 12 H16.5"],
         [CommandIconKind.Map] = ["M3 5 L9 3 15 5 21 3 V19 L15 21 9 19 3 21 Z M9 3 V19 M15 5 V21", "M6 9 H6.1 M12 11 H12.1 M18 8 H18.1"],
         [CommandIconKind.Satellite] = ["M4 4 L9 9 M15 15 L20 20 M15 9 L20 4 M9 15 L4 20 M8 8 L16 16 M8 16 L16 8", "M10 10 H14 V14 H10 Z M3 3 H7 V7 H3 Z M17 17 H21 V21 H17 Z"],
         [CommandIconKind.Multispectral] = ["M3 6 H8 M3 12 H8 M3 18 H8 M11 4 L21 12 11 20 Z", "M12 8 L17 12 12 16 Z"],
@@ -193,6 +211,10 @@ public sealed class CommandIcon : FrameworkElement
         [CommandIconKind.ModelValidation] = ["M4 20 H21 M5 18 L10 12 14 14 20 5", "M5 5 H10 V10 H5 Z M15 15 H20 V20 H15 Z"],
         [CommandIconKind.FullScreen] = ["M3 9 V3 H9 M3 3 L9 9 M15 3 H21 V9 M15 9 L21 3 M3 15 V21 H9 M3 21 L9 15 M15 21 H21 V15 M15 15 L21 21"],
         [CommandIconKind.ExitFullScreen] = ["M9 3 V9 H3 M15 3 V9 H21 M9 21 V15 H3 M15 21 V15 H21"],
+        [CommandIconKind.TreeDetection] = ["M12 21 V14 M12 14 L5 7 M12 14 L19 7 M5 7 L8 3 H16 L19 7 M5 7 H19 M3 21 H21", "M6 9 H6.1 M12 9 H12.1 M18 9 H18.1 M9 16 H9.1 M15 16 H15.1"],
+        [CommandIconKind.RasterMosaic] = ["M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M14 14 H21 V21 H14 Z", "M10 6 H14 M6 10 V14 M18 10 V14 M10 18 H14"],
+        [CommandIconKind.CoordinateSystem] = ["M4 20 H21 M5 20 V3 M5 8 H19 M8 8 V11 M12 8 V5 M16 8 V11", "M8 17 L12 13 16 15 20 10"],
+        [CommandIconKind.Clip] = ["M8 12 L17 3 A3 3 0 0 1 21 7 L10 18 A4 4 0 1 1 4 12 L15 2", "M5 7 L18 20 M4 6 A2 2 0 1 0 8 6 A2 2 0 1 0 4 6 M16 18 A2 2 0 1 0 20 18 A2 2 0 1 0 16 18"],
     };
     private static readonly Dictionary<CommandIconKind, Geometry[]> Shapes = Paths.ToDictionary(
         pair => pair.Key,

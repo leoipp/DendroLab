@@ -73,7 +73,12 @@ internal sealed partial class ChartView : DockPanel
     private bool updatingObjectiveChecks;
     private readonly TextBox siteIndexReferenceAge = Ui.Input("7");
     private readonly TextBox siteIndexDeviation = Ui.Input("20");
-    private readonly CheckBox showSiteIndexCurves = new() { Content = "Mostrar nove curvas anamórficas", Margin = new Thickness(2, 5, 2, 5) };
+    private readonly ComboBox siteIndexCurveMethod = Ui.Combo([
+        "Anamórfica · proporção pela curva-guia",
+        "ADA · Chapman–Richards (Amaro)",
+        "GADA · Chapman–Richards modificado",
+    ]);
+    private readonly CheckBox showSiteIndexCurves = new() { Content = "Mostrar nove curvas de índice de sítio", Margin = new Thickness(2, 5, 2, 5) };
     private JsonObject[] siteIndexModels = [];
     private string currentCurveMessage = "";
     private readonly ComboBox comparePredictors = Ui.Combo([
@@ -87,6 +92,7 @@ internal sealed partial class ChartView : DockPanel
     ]);
     private readonly Dictionary<string, ChartWorkspace> chartWorkspaces = new();
     private readonly TextBlock status = Ui.Text("");
+    private Button? axisFilterButton;
     private Button? fitCurrentGraph;
     private readonly ComboBox predictorCount = Ui.Combo(["1 variável (1P)", "2 variáveis (2P)", "3 variáveis (3P)"]);
     private FrameworkElement? predictorCountField, x2Field, x3Field;
@@ -115,6 +121,9 @@ internal sealed partial class ChartView : DockPanel
             System.Windows.Automation.AutomationProperties.SetAutomationId(y, "Chart.Y");
             Ui.Field(data, "X", x);
             Ui.Field(data, "Y", y);
+            axisFilterButton = Ui.Button("Filtrar X / Y…", OpenAxisFilterDialog);
+            axisFilterButton.ToolTip = "Filtra as observações usadas no gráfico por intervalo de X, Y ou ambos. Não altera a planilha de origem.";
+            Ui.Field(data, "Filtro dos dados", axisFilterButton);
             Ui.Field(data, "Título", title);
             Ui.AddHelp(data, "Use %% no título para inserir o nome da base de origem. Em lote, cada gráfico usa o nome da sua própria base.");
         }
@@ -193,10 +202,12 @@ internal sealed partial class ChartView : DockPanel
             siteIndexModel.ItemsSource = siteIndexModels.Select(model => $"{model.S("codigo")} · {model.S("name")} · Y={model.S("source_y")} · base {model.N("reference_age"):G5} {model.S("age_unit")}").ToArray();
             if (siteIndexModels.Length > 0) siteIndexModel.SelectedIndex = 0;
             Ui.Field(siteIndex, "Equação-guia vigente", siteIndexModel);
+            Ui.Field(siteIndex, "Família de curvas", siteIndexCurveMethod);
             Ui.Field(siteIndex, "Idade-base no eixo X (anos)", siteIndexReferenceAge);
             Ui.Field(siteIndex, "Desvio máximo na idade-base (%)", siteIndexDeviation);
             siteIndex.Children.Add(showSiteIndexCurves);
-            Ui.AddHelp(siteIndex, "A equação-guia gera nove curvas anamórficas: valores igualmente espaçados entre −desvio e +desvio na idade-base. Cada três curvas formam as classes 1 (inferior), 2 (intermediária) e 3 (superior); a curva central coincide com a guia. Para base de 84 meses, informe 7 anos. As curvas só são aplicadas quando você atualiza o gráfico.");
+            siteIndexCurveMethod.SelectedIndex = 0;
+            Ui.AddHelp(siteIndex, "Anamórfica usa a equação-guia. ADA e GADA ajustam Chapman–Richards com pares de idade e altura observada, agrupados pela coluna de estrato, que deve identificar a parcela. Cada parcela precisa ter medições em pelo menos duas idades. GADA usa a parametrização modificada estudada para eucalipto no Brasil. As nove curvas passam pelos valores de índice de sítio definidos na idade-base. Para base de 84 meses, informe 7 anos.");
             var applyCurves = Ui.AsyncButton("Aplicar curvas ao gráfico", () => owner.Execute(ApplySiteIndexCurves));
             Ui.StyleAction(applyCurves, Ui.ActionEmphasis.Primary);
             tabs.Items.Add(new TabItem { Header = "Índice de sítio", Content = ChartActionPanel(siteIndex, applyCurves) });
@@ -664,6 +675,7 @@ internal sealed partial class ChartView : DockPanel
             RefreshModelOptions(selectedDefinition?.S("id"), selectedModel);
             width.Text = config.N("width", 1600).ToString();
             height.Text = config.N("height", 1000).ToString();
+            UpdateAxisFilterButton();
         }
         finally
         {
@@ -834,10 +846,10 @@ internal sealed partial class ChartView : DockPanel
             c.N("point_size") < 1
             || c.N("point_size") > 12
             || c.N("parameters") < 1
-            || c.N("parameters") > 4
+            || c.N("parameters") > RegressionEngine.MaximumParameters
         )
             throw new InvalidOperationException(
-                "Pontos: 1–12 pixels; coeficientes: 1–4."
+                $"Pontos: 1–12 pixels; coeficientes: 1–{RegressionEngine.MaximumParameters}."
             );
         if (c.N("point_alpha") < 0 || c.N("point_alpha") > 1)
             throw new InvalidOperationException("O alpha dos pontos deve estar entre 0 e 1.");
@@ -923,6 +935,10 @@ internal sealed partial class ChartView : DockPanel
                 "xmax",
                 "ymin",
                 "ymax",
+                "filter_x_min",
+                "filter_x_max",
+                "filter_y_min",
+                "filter_y_max",
             }
         )
         {
@@ -1057,13 +1073,20 @@ internal sealed partial class ChartView : DockPanel
                     throw new InvalidOperationException("Cadastre ou selecione uma equação vigente de índice de sítio.");
                 double referenceAge = Ui.Number(siteIndexReferenceAge.Text);
                 double deviation = Ui.Number(siteIndexDeviation.Text);
-                SiteIndexCurveOverlay.Add(config, data, siteIndexModels[siteIndexModel.SelectedIndex], referenceAge, deviation);
+                string curveMethod = siteIndexCurveMethod.SelectedIndex switch
+                {
+                    1 => SiteIndexCurveOverlay.AdaChapmanRichards,
+                    2 => SiteIndexCurveOverlay.GadaChapmanRichards,
+                    _ => SiteIndexCurveOverlay.Anamorphic,
+                };
+                SiteIndexCurveOverlay.Add(config, data, siteIndexModels[siteIndexModel.SelectedIndex], referenceAge, deviation, curveMethod);
             }
             else if (config.B("site_index_overlay"))
             {
                 data.Remove("reference_curves");
                 config["site_index_overlay"] = false;
                 config.Remove("site_index_model");
+                config.Remove("site_index_curve_method");
                 config.Remove("site_index_reference_age");
                 config.Remove("site_index_deviation_percent");
                 config.Remove("site_index_guide");
@@ -1105,6 +1128,7 @@ internal sealed partial class ChartView : DockPanel
             + (!fitting && keptPoints > 1 && distinctXCount < 2
                 ? "\nAviso: X tem apenas um valor distinto; confira os eixos antes de ajustar uma regressão."
                 : "")
+            + (data.N("filtered") > 0 ? $"\n{data.N("filtered"):N0} observações fora dos filtros de X/Y." : "")
             + (currentCurveMessage.Length > 0 ? "\n" + currentCurveMessage : "");
     }
 
@@ -1146,7 +1170,7 @@ internal sealed partial class ChartView : DockPanel
         var topPanel = new StackPanel();
         topPanel.Children.Add(PlotLegend.Create(saved, data));
         topPanel.Visibility = saved.B("visual_legend", true) ? Visibility.Visible : Visibility.Collapsed;
-        var visualMenu = new MenuItem { Header = "Configurações visuais…", Icon = new CommandIcon { Kind = CommandIconKind.Settings, Width = 16, Height = 16 } };
+        var visualMenu = new MenuItem { Header = "Configurações visuais…", Icon = new CommandIcon { Kind = CommandIconKind.Settings, Width = CommandIcon.MenuSize, Height = CommandIcon.MenuSize } };
         plot.ContextMenu.Items.Add(new Separator());
         plot.ContextMenu.Items.Add(visualMenu);
         visualMenu.Click += (_, e) =>
@@ -1244,7 +1268,7 @@ internal sealed partial class ChartView : DockPanel
             fullScreenButton.Content = new CommandIcon
             {
                 Kind = isFullScreen ? CommandIconKind.ExitFullScreen : CommandIconKind.FullScreen,
-                Width = 18, Height = 18,
+                Width = CommandIcon.ActionSize, Height = CommandIcon.ActionSize,
             };
             fullScreenButton.ToolTip = isFullScreen
                 ? "Sair da tela cheia (Esc)"
@@ -1292,7 +1316,9 @@ internal sealed partial class ChartView : DockPanel
         }
         if (config["fits"] is JsonArray fits && fits.Count > 0)
         {
-            var headers = new[]
+            int coefficients = fits.OfType<JsonObject>().Select(fit => (int)fit.N("parameters"))
+                .DefaultIfEmpty(4).Max();
+            var leadingHeaders = new[]
             {
                 "group",
                 "model",
@@ -1305,11 +1331,8 @@ internal sealed partial class ChartView : DockPanel
                 "aic",
                 "bic",
                 "n",
-                "b0",
-                "b1",
-                "b2",
-                "b3",
             };
+            var headers = leadingHeaders.Concat(Enumerable.Range(0, coefficients).Select(i => "b" + i)).ToArray();
             var rows = new JsonArray();
             foreach (var fit in fits)
                 rows.Add(
@@ -1321,7 +1344,7 @@ internal sealed partial class ChartView : DockPanel
                             .ToArray()
                     )
                 );
-            var captions = new[]
+            var leadingCaptions = new[]
             {
                 "Estrato",
                 "Modelo",
@@ -1334,11 +1357,8 @@ internal sealed partial class ChartView : DockPanel
                 "AIC",
                 "BIC",
                 "N",
-                "b0",
-                "b1",
-                "b2",
-                "b3",
             };
+            var captions = leadingCaptions.Concat(Enumerable.Range(0, coefficients).Select(i => "b" + i)).ToArray();
             var table = Ui.Grid(
                 new JsonObject
                 {
@@ -1386,17 +1406,17 @@ internal sealed partial class ChartView : DockPanel
             var registerGrowth = new MenuItem
             {
                 Header = "Cadastrar em Crescimento e produção…",
-                Icon = new CommandIcon { Kind = CommandIconKind.Growth, Width = 16, Height = 16 },
+                Icon = new CommandIcon { Kind = CommandIconKind.Growth, Width = CommandIcon.MenuSize, Height = CommandIcon.MenuSize },
             };
             var saveRegression = new MenuItem
             {
                 Header = "Salvar regressão para aplicação…",
-                Icon = new CommandIcon { Kind = CommandIconKind.Regression, Width = 16, Height = 16 },
+                Icon = new CommandIcon { Kind = CommandIconKind.Regression, Width = CommandIcon.MenuSize, Height = CommandIcon.MenuSize },
             };
             var saveSiteIndexModel = new MenuItem
             {
                 Header = "Salvar como curva-guia de índice de sítio…",
-                Icon = new CommandIcon { Kind = CommandIconKind.SiteIndex, Width = 16, Height = 16 },
+                Icon = new CommandIcon { Kind = CommandIconKind.SiteIndex, Width = CommandIcon.MenuSize, Height = CommandIcon.MenuSize },
             };
             var fitMenu = new ContextMenu();
             fitMenu.Items.Add(registerGrowth);

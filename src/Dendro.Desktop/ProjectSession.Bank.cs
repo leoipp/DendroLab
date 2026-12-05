@@ -308,6 +308,10 @@ internal sealed partial class ProjectSession
                 File.Move(temporary, path);
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
+        if ((original.Length > 0 && !string.Equals(path, original, StringComparison.OrdinalIgnoreCase))
+            || !string.Equals(oldBank, replacement, StringComparison.OrdinalIgnoreCase))
+        {
             void Remap(JsonNode? node)
             {
                 string RemapText(string text)
@@ -355,7 +359,7 @@ internal sealed partial class ProjectSession
                     catalog["database_path"] = replacement;
                     return catalog.ToJsonString();
                 }); }
-                catch { File.Delete(path); throw; }
+                catch { if (!string.Equals(path, original, StringComparison.OrdinalIgnoreCase)) File.Delete(path); throw; }
             }
         }
         copy.Obj("_dendro")["database_path"] = replacement;

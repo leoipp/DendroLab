@@ -35,7 +35,6 @@ internal sealed class LidarPipelineView : DockPanel
     private readonly Button cancel = Ui.Button("Cancelar", () => { });
     private ScrollViewer? formScroller;
     private FrameworkElement? tiffEpsgField;
-    private bool isRunning;
 
     internal LidarPipelineView(MainWindow owner)
     {
@@ -111,7 +110,6 @@ internal sealed class LidarPipelineView : DockPanel
         cancel.Click += (_, _) => owner.CancelCurrentOperation();
         cancel.IsEnabled = false;
         RefreshProjects();
-        Unloaded += (_, _) => { if (isRunning) owner.CancelCurrentOperation(); };
     }
 
     private void ChooseWorkBase()
@@ -135,7 +133,6 @@ internal sealed class LidarPipelineView : DockPanel
     private async Task RunPipelineAsync()
     {
         LidarPipelineOptions options = ReadOptions();
-        isRunning = true;
         if (formScroller != null) formScroller.IsEnabled = false;
         run.IsEnabled = false; cancel.IsEnabled = true;
         try
@@ -158,7 +155,6 @@ internal sealed class LidarPipelineView : DockPanel
         }
         finally
         {
-            isRunning = false;
             if (formScroller != null) formScroller.IsEnabled = true;
             run.IsEnabled = true; cancel.IsEnabled = false;
         }
