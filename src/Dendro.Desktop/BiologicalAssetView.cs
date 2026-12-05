@@ -198,16 +198,6 @@ internal sealed class BiologicalAssetView : ToolFormView
         try
         {
             var result=await Task.Run(()=>BiologicalAsset.Join(source,processing,options,path,cancellation,progress));
-            if(vector.SelectedIndex>=0)
-            {
-                if(vector.SelectedIndex>=vectorPaths.Length||vectorKey.SelectedItem is not string shapeKey)
-                    throw new InvalidOperationException("Selecione o shapefile e a coluna de vínculo que receberão IMA7.");
-                string shapePath=session.Resolve(vectorPaths[vector.SelectedIndex]);
-                string resultTable=TableStore.Tables(path).FirstOrDefault()??throw new InvalidDataException("A tabela do ativo biológico não foi encontrada.");
-                var vectorResult=await Task.Run(()=>CreateImaVectorCopy(shapePath,path,resultTable,b,shapeKey));
-                session.AddFile(vectorResult.Path);
-                owner.Log($"Cópia do shapefile adicionada ao Conteúdo: {Path.GetFileName(vectorResult.Path)}. PROCV por {b}: {vectorResult.Matched:N0}/{vectorResult.Total:N0} registros; IMA7 preenchido em {vectorResult.ImaFilled:N0} e IMA7_CURVA em {vectorResult.CurveFilled:N0}.");
-            }
             string[] resultTables=await Task.Run(()=>TableStore.Tables(path));
             var previousFiles=session.Files.ToHashSet(StringComparer.OrdinalIgnoreCase);
             await session.AddTableResults([new(path,"Ativo biológico",result.BaseRows)],paths[basis.SelectedIndex],source.Table);
@@ -217,7 +207,6 @@ internal sealed class BiologicalAssetView : ToolFormView
                 entry["sheets"]=new JsonArray(resultTables.Select(table=>(JsonNode?)JsonValue.Create(table)).ToArray());
             else entry.Remove("sheets");
             session.Touch();
-            await owner.OpenTable(reference,"Ativo biológico");
             owner.Log($"Fontes alternativas: {result.FallbackLinked:N0} vinculados; modelo direto: {result.ModelOnly:N0} unidades calculadas.");
             owner.Log(projectionRequested?$"Ativo biológico: {result.Linked:N0} vinculados; {result.ProjectedRows:N0} projeções anuais; {result.ImaRows:N0} idades de IMA."
                 :$"Ativo biológico: {result.Linked:N0} vinculados; {result.Missing:N0} sem medição válida; {result.Ambiguous:N0} conflitos na data mais recente.");
@@ -227,11 +216,23 @@ internal sealed class BiologicalAssetView : ToolFormView
                 if(result.ProjectedRows==0)
                     throw new InvalidOperationException("O vínculo foi salvo, mas nenhuma projeção anual foi calculada. Confira o Histórico e a coluna AB_Projecao_Status. A referência do ano final precisa ser posterior à medição. Chaves que reúnem parcelas distintas precisam de um resumo por talhão ou de uma chave que identifique cada parcela.");
             }
+            if(vector.SelectedIndex>=0)
+            {
+                if(vector.SelectedIndex>=vectorPaths.Length||vectorKey.SelectedItem is not string shapeKey)
+                    throw new InvalidOperationException("Selecione o shapefile e a coluna de vínculo que receberão IMA7.");
+                string shapePath=session.Resolve(vectorPaths[vector.SelectedIndex]);
+                string generatedAssetPath=session.Resolve(reference);
+                string resultTable=TableStore.Tables(generatedAssetPath).FirstOrDefault()??throw new InvalidDataException("A tabela completa do ativo biológico não foi encontrada no projeto.");
+                var vectorResult=await Task.Run(()=>CreateImaVectorCopy(shapePath,generatedAssetPath,resultTable,b,shapeKey));
+                session.AddFile(vectorResult.Path);
+                owner.Log($"Merge concluído: coluna {b} do Ativo com {shapeKey} do shapefile; campos de origem {vectorResult.ImaSource} e {vectorResult.CurveSource}. Correspondências {vectorResult.Matched:N0}/{vectorResult.Total:N0}; IMA7 preenchido em {vectorResult.ImaFilled:N0} e IMA7-Curva em {vectorResult.CurveFilled:N0}. Cópia adicionada ao Conteúdo: {Path.GetFileName(vectorResult.Path)}.");
+            }
+            await owner.OpenTable(reference,"Ativo biológico");
         }
         finally{if(File.Exists(path))File.Delete(path);}
     }
 
-    private static (string Path,int Total,int Matched,int ImaFilled,int CurveFilled) CreateImaVectorCopy(string sourceShape,string assetPath,string tableName,string baseKey,string shapeKey)
+    private static (string Path,int Total,int Matched,int ImaFilled,int CurveFilled,string ImaSource,string CurveSource) CreateImaVectorCopy(string sourceShape,string assetPath,string tableName,string baseKey,string shapeKey)
     {
         if(!File.Exists(sourceShape))throw new FileNotFoundException("O shapefile selecionado não existe mais.",sourceShape);
         string directory=Path.GetDirectoryName(sourceShape)!,stem=Path.GetFileNameWithoutExtension(sourceShape);
@@ -258,15 +259,16 @@ internal sealed class BiologicalAssetView : ToolFormView
             return numericKey&&double.TryParse(value,NumberStyles.Float,CultureInfo.InvariantCulture,out double number)
                 ?number.ToString("G17",CultureInfo.InvariantCulture):value;
         }
-        int matched=0,imaFilled=0,curveFilled=0;
+        int matched=0,imaFilled=0,curveFilled=0;string imaSource="",curveSource="";
         using(var asset=new TableCursor(new TableSource(assetPath,tableName)))
         {
             int keyIndex=Array.FindIndex(asset.Columns,column=>column.Equals(baseKey,StringComparison.OrdinalIgnoreCase));
-            int imaIndex=asset.Columns.Length-2,curveIndex=asset.Columns.Length-1;
+            int imaIndex=Array.FindLastIndex(asset.Columns,column=>column.Equals("IMA7",StringComparison.OrdinalIgnoreCase)||column.StartsWith("IMA7_",StringComparison.OrdinalIgnoreCase));
+            int curveIndex=Array.FindLastIndex(asset.Columns,column=>column.Equals("IMA7-Curva",StringComparison.OrdinalIgnoreCase)||column.StartsWith("IMA7-Curva_",StringComparison.OrdinalIgnoreCase));
             if(keyIndex<0)throw new InvalidDataException($"A coluna de vínculo '{baseKey}' não existe no resultado do ativo biológico.");
-            if(imaIndex<0||!asset.Columns[imaIndex].StartsWith("IMA7",StringComparison.OrdinalIgnoreCase)
-                ||!asset.Columns[curveIndex].StartsWith("IMA7-Curva",StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Ative a projeção e confirme a curva para calcular IMA7 e IMA7-Curva antes de atualizar o shapefile.");
+            if(imaIndex<0||curveIndex<0||imaIndex>=curveIndex)
+                throw new InvalidOperationException("As colunas IMA7 e IMA7-Curva não existem no resultado completo do Ativo biológico.");
+            imaSource=asset.Columns[imaIndex];curveSource=asset.Columns[curveIndex];
             var values=new Dictionary<string,(string Ima,string Curve)>(StringComparer.Ordinal);
             foreach(var row in asset.Rows())
             {
@@ -290,8 +292,10 @@ internal sealed class BiologicalAssetView : ToolFormView
             }
 
         }
+        if(matched==0)throw new InvalidDataException($"Nenhuma chave do shapefile ({shapeKey}) correspondeu à chave do Ativo ({baseKey}); a cópia não foi gerada.");
+        if(imaFilled==0||curveFilled==0)throw new InvalidDataException($"O resultado completo do Ativo não tem valores para {imaSource} e/ou {curveSource}; a cópia do shapefile não foi gerada.");
         dbf.Write(attributes);
-        return(shapefile,attributes.Rows.Count,matched,imaFilled,curveFilled);
+        return(shapefile,attributes.Rows.Count,matched,imaFilled,curveFilled,imaSource,curveSource);
         }
         catch
         {
