@@ -29,6 +29,10 @@ internal sealed class BiologicalAssetView : ToolFormView
         Ui.Section(form,"Tabelas de origem");
         Ui.Field(form,"Tabela base que receberá os resultados",basis);Ui.Field(baseTables,"Tabela ou aba no arquivo base",baseSheet);form.Children.Add(baseTables);
         Ui.Field(form,"Arquivo / conjunto do processamento",processed);Ui.Field(processedTables,"Tabela ou aba do processamento",processedSheet);form.Children.Add(processedTables);
+        Ui.Section(form,"Vetor para receber os valores de IMA");
+        Ui.Field(form,"Vetor do Conteúdo",vector);
+        Ui.Field(form,"Coluna de vínculo no vetor",vectorKey);
+        Ui.AddHelp(form,"Opcional. Ao gerar o ativo, cria uma cópia do shapefile no Conteúdo e grava IMA7 e IMA7_CURVA na tabela de atributos. O vínculo usa a coluna escolhida no vetor e a coluna de vínculo da base; o original é preservado.");
         Ui.Section(form,"Vínculo entre a base e o processamento");
         Ui.Field(form,"Coluna de vínculo na base que receberá os resultados",baseKey);
         Ui.Field(form,"Coluna correspondente na tabela do processamento",processingKey);
@@ -36,10 +40,6 @@ internal sealed class BiologicalAssetView : ToolFormView
         Ui.Field(form,"Data de medição na tabela do processamento",date);Ui.Field(form,"Volume observado no processamento (m³/ha)",volume);
         Ui.Field(form,"Tipo de inventário para buscar",inventory);inventory.SelectedIndex=0;
         Ui.Field(form,"Colunas do processamento a trazer (selecione várias)",columns);
-        Ui.Section(form,"Atualizar IMA no vetor");
-        Ui.Field(form,"Vetor do Conteúdo para receber IMA7",vector);
-        Ui.Field(form,"Coluna de vínculo no vetor",vectorKey);
-        Ui.AddHelp(form,"Ao gerar o ativo, cria uma cópia do shapefile no Conteúdo e grava IMA7 e IMA7_CURVA na tabela de atributos. O vínculo usa a coluna escolhida no vetor e a coluna de vínculo da base; o original é preservado.");
         Ui.Section(form,"Fontes alternativas por ordem de prioridade");
         Ui.AddHelp(form,"Busca primeiro na fonte principal. Sem medição válida, tenta as alternativas abaixo na ordem indicada. Cada fonte usa a sua medição mais recente. Configure as duas chaves, data, volume, ID opcional e campos correspondentes em cada alternativa.");
         form.Children.Add(fallbackList);

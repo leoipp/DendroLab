@@ -12,7 +12,7 @@ using Dendro.Core.Tabular;
 namespace Dendro.Desktop;
 
 /// <summary>Editable DBF attribute table for a vector shapefile.</summary>
-internal sealed class VectorAttributeTable : DockPanel
+internal sealed class VectorAttributeTable : DockPanel, IContextRibbonActions
 {
     private readonly MainWindow owner;
     private readonly DbfTable dbf;
@@ -21,11 +21,15 @@ internal sealed class VectorAttributeTable : DockPanel
     private readonly DataGrid grid = new() { AutoGenerateColumns = false, CanUserAddRows = false, IsReadOnly = false, SelectionUnit = DataGridSelectionUnit.FullRow, SelectionMode = DataGridSelectionMode.Extended, GridLinesVisibility = DataGridGridLinesVisibility.Horizontal, HorizontalGridLinesBrush = new SolidColorBrush(Color.FromRgb(224,230,236)), VerticalGridLinesBrush = Brushes.Transparent, RowHeight = 26, HeadersVisibility = DataGridHeadersVisibility.All, EnableRowVirtualization = true, EnableColumnVirtualization = true };
     private readonly TextBlock editStatus = Ui.Text("");
     private readonly TextBlock selectionStatus = Ui.Text("");
+    private readonly StackPanel ribbonActions = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button deleteAction;
     private bool dirty;
     private bool updatingSelection;
     private bool selectedOnly;
     private const string SelectionColumn="_DendroSelected";
     internal bool HasUnsavedChanges => dirty;
+    public bool UseRibbonActions => true;
+    public string RibbonTabHeader => "Tabela";
 
     internal static (DbfTable Dbf,DataTable Table) Prepare(string shapefile)
     {
@@ -55,16 +59,22 @@ internal sealed class VectorAttributeTable : DockPanel
         grid.CellEditEnding += (_, e) => { if (e.EditAction == DataGridEditAction.Commit) MarkDirty(); };
         grid.SelectionChanged += (_, e) => { if(!updatingSelection)UpdateSelectionStatus(e); };
         grid.PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { grid.CommitEdit(); } };
-        var toolbar = new DockPanel { Background = new SolidColorBrush(Color.FromRgb(247, 249, 251)), LastChildFill = true, Margin = new Thickness(0, 0, 0, 1) };
         editStatus.Margin = new Thickness(8, 0, 12, 0); editStatus.VerticalAlignment = VerticalAlignment.Center; editStatus.HorizontalAlignment = HorizontalAlignment.Right;
-        DockPanel.SetDock(editStatus, Dock.Right); toolbar.Children.Add(editStatus);
-        var commandGroups = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 2, 4, 2) };
-        commandGroups.Children.Add(CommandGroup("Campo", CommandButton("Adicionar", CommandIconKind.Add, AddColumn), CommandButton("Calcular", CommandIconKind.CalculateColumn, Calculate)));
-        commandGroups.Children.Add(new Border { Width = 1, Background = new SolidColorBrush(Color.FromRgb(212, 219, 226)), Margin = new Thickness(6, 2, 6, 2) });
-        commandGroups.Children.Add(CommandGroup("Seleção", CommandButton("Selecionar por atributos", CommandIconKind.Filter, SelectByAttributes), CommandButton("Inverter", CommandIconKind.SelectRows, InvertSelection), CommandButton("Excluir selecionadas…", CommandIconKind.Remove, () => _=owner.Execute(DeleteSelectedToNewShapefile)), CommandButton("Limpar", CommandIconKind.ClearSelection, () => grid.SelectedItems.Clear())));
-        commandGroups.Children.Add(new Border { Width = 1, Background = new SolidColorBrush(Color.FromRgb(212, 219, 226)), Margin = new Thickness(6, 2, 6, 2) });
-        commandGroups.Children.Add(CommandGroup("Edição", CommandButton("Salvar", CommandIconKind.Save, Save)));
-        toolbar.Children.Add(commandGroups);
+        DockPanel.SetDock(editStatus, Dock.Right);
+        var addAction=ContextRibbonActions.Action(owner,"Adicionar campo",CommandIconKind.Add,AddColumn);
+        var calculateAction=ContextRibbonActions.Action(owner,"Calcular coluna",CommandIconKind.CalculateColumn,Calculate);
+        var selectAction=ContextRibbonActions.Action(owner,"Selecionar por atributos",CommandIconKind.Filter,()=>SelectByAttributes());
+        var invertAction=ContextRibbonActions.Action(owner,"Inverter seleção",CommandIconKind.SelectRows,InvertSelection);
+        var clearAction=ContextRibbonActions.Action(owner,"Limpar seleção",CommandIconKind.ClearSelection,()=>grid.SelectedItems.Clear());
+        deleteAction=ContextRibbonActions.Action(owner,"Excluir ▾",CommandIconKind.Remove,ShowDeleteMenu);
+        var saveAction=ContextRibbonActions.Action(owner,"Salvar edições",CommandIconKind.Save,Save);
+        ribbonActions.Children.Add(ContextRibbonActions.Group(owner,"Campo",addAction,calculateAction));
+        ribbonActions.Children.Add(ContextRibbonActions.Separator());
+        ribbonActions.Children.Add(ContextRibbonActions.Group(owner,"Seleção",selectAction,invertAction,clearAction));
+        ribbonActions.Children.Add(ContextRibbonActions.Separator());
+        ribbonActions.Children.Add(ContextRibbonActions.Group(owner,"Registros",deleteAction));
+        ribbonActions.Children.Add(ContextRibbonActions.Separator());
+        ribbonActions.Children.Add(ContextRibbonActions.Group(owner,"Edição",saveAction));
         var footer = new DockPanel { Background = new SolidColorBrush(Color.FromRgb(247, 249, 251)), MinHeight = 30 };
         Button? selectedOnlyButton=null;
         selectedOnlyButton=Ui.IconButton("Mostrar somente os selecionados",CommandIconKind.SelectRows,()=>
@@ -77,35 +87,16 @@ internal sealed class VectorAttributeTable : DockPanel
         selectedOnlyButton.ToolTip="Mostrar somente os selecionados";DockPanel.SetDock(selectedOnlyButton,Dock.Left);footer.Children.Add(selectedOnlyButton);
         selectionStatus.Margin = new Thickness(10, 4, 10, 4); selectionStatus.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(selectionStatus, Dock.Left); footer.Children.Add(selectionStatus);
+        editStatus.Margin = new Thickness(8, 4, 10, 4); editStatus.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(editStatus, Dock.Left); footer.Children.Add(editStatus);
         var count = Ui.Text($"{dbf.Rows.Count:N0} registros · {dbf.Fields.Count} campos"); count.Margin = new Thickness(10, 4, 10, 4); count.VerticalAlignment = VerticalAlignment.Center; count.HorizontalAlignment = HorizontalAlignment.Right;
         DockPanel.SetDock(count, Dock.Right); footer.Children.Add(count);
-        SetDock(toolbar, Dock.Top); SetDock(footer, Dock.Bottom); Children.Add(toolbar); Children.Add(footer); Children.Add(grid);
+        SetDock(footer, Dock.Bottom); Children.Add(footer); Children.Add(grid);
         UpdateSelectionStatus(); editStatus.Text = "Edição do DBF";
     }
 
-    private static UIElement CommandGroup(string label, params UIElement[] buttons)
-    {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var items = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var button in buttons) items.Children.Add(button);
-        panel.Children.Add(items);
-        panel.Children.Add(new TextBlock { Text = label, FontSize = 10, Foreground = new SolidColorBrush(Color.FromRgb(100, 115, 129)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 6, 0) });
-        return panel;
-    }
-
-    private static Button CommandButton(string label, CommandIconKind icon, Action action)
-    {
-        var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        content.Children.Add(new CommandIcon { Kind = icon, Width = CommandIcon.MenuSize, Height = CommandIcon.MenuSize, Margin = new Thickness(0, 0, 5, 0) });
-        content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-        var button = new Button { Content = content, Padding = new Thickness(7, 4, 7, 4), Margin = new Thickness(2), MinHeight = 29, ToolTip = label };
-        button.Click += (_, _) =>
-        {
-            try { action(); }
-            catch (Exception ex) { Ui.Error(ex); }
-        };
-        return button;
-    }
+    public void AttachRibbonActions(Panel target) => ContextRibbonActions.Attach(ribbonActions,target);
+    public void DetachRibbonActions() => ContextRibbonActions.Detach(ribbonActions);
 
     private void UpdateSelectionStatus(SelectionChangedEventArgs? e=null)
     {
@@ -148,18 +139,29 @@ internal sealed class VectorAttributeTable : DockPanel
         owner.Log("Tabela de atributos salva no shapefile.");
     }
 
-    private async Task DeleteSelectedToNewShapefile()
+    private void ShowDeleteMenu()
+    {
+        var menu=new ContextMenu();
+        var selected=new MenuItem{Header="Excluir selecionados…",IsEnabled=grid.SelectedItems.Count>0};
+        selected.Click+=(_,_)=>_ = owner.Execute(()=>DeleteSelectedToNewShapefile());
+        var filtered=new MenuItem{Header="Filtrar registros para excluir…"};
+        filtered.Click+=(_,_)=>SelectByAttributes(deleteMatches:true);
+        menu.Items.Add(selected);menu.Items.Add(filtered);menu.IsOpen=true;
+    }
+
+    private async Task DeleteSelectedToNewShapefile(bool fromFilter=false)
     {
         if(dirty)throw new InvalidOperationException("Salve as edições do DBF antes de criar um novo shapefile.");
         var excluded=table.Rows.Cast<DataRow>().Select((row,index)=>(row,index)).Where(pair=>pair.row[SelectionColumn] is true).Select(pair=>pair.index).ToHashSet();
         if(excluded.Count==0)throw new InvalidOperationException("Selecione as linhas que deseja excluir do novo shapefile.");
         if(excluded.Count>=dbf.Rows.Count)throw new InvalidOperationException("A seleção excluiria todas as feições. Mantenha ao menos uma linha.");
-        if(!Ui.Confirm("Excluir selecionadas em uma cópia","Será criado um novo shapefile sem as feições selecionadas. O original será preservado.","Criar shapefile",destructive:true))return;
+        string criteria=fromFilter?"que correspondem ao filtro":"selecionadas";
+        if(!Ui.Confirm(fromFilter?"Excluir registros filtrados em uma cópia":"Excluir selecionadas em uma cópia",$"Será criado um novo shapefile sem as feições {criteria}. O original será preservado.","Criar shapefile",destructive:true))return;
         string original=Path.ChangeExtension(dbf.FilePath,".shp");
         string folder=owner.Session.FilePath.Length>0
             ?Path.Combine(Path.GetDirectoryName(owner.Session.FilePath)!,Path.GetFileNameWithoutExtension(owner.Session.FilePath)+"_camadas")
             :Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DENDRO","camadas");
-        string stem=Path.GetFileNameWithoutExtension(original)+"_sem_selecionados";
+        string stem=Path.GetFileNameWithoutExtension(original)+(fromFilter?"_sem_filtro":"_sem_selecionados");
         Directory.CreateDirectory(folder);string target=Path.Combine(folder,stem+".shp");
         for(int suffix=2;File.Exists(target);suffix++)target=Path.Combine(folder,stem+"_"+suffix+".shp");
         try{await Task.Run(()=>WriteSubset(original,target,excluded));}
@@ -298,7 +300,7 @@ internal sealed class VectorAttributeTable : DockPanel
         dialog.ShowDialog();
     }
 
-    private void SelectByAttributes()
+    private void SelectByAttributes(bool deleteMatches = false)
     {
         var columns=table.Columns.Cast<DataColumn>().Select(column=>column.ColumnName).ToArray();
         var column=Ui.Combo(columns);if(columns.Length>0)column.SelectedIndex=0;
@@ -333,11 +335,11 @@ internal sealed class VectorAttributeTable : DockPanel
         manual.Checked+=(_,_)=>{expression.IsEnabled=true;builder.IsEnabled=false;expression.Focus();};
         manual.Unchecked+=(_,_)=>{expression.IsEnabled=false;builder.IsEnabled=true;UpdateExpression();};
         comparison.IsEnabled=true;UpdateExpression();
-        var accept = Ui.Button("Selecionar", () => { });
+        var accept = Ui.Button(deleteMatches ? "Filtrar e excluir" : "Selecionar", () => { });
         accept.HorizontalAlignment=HorizontalAlignment.Right;accept.MinWidth=120;
         var footer=new DockPanel{LastChildFill=false,Margin=new Thickness(12,8,12,10)};DockPanel.SetDock(accept,Dock.Right);footer.Children.Add(accept);
         var content=new DockPanel{Background=Brushes.White};DockPanel.SetDock(footer,Dock.Bottom);content.Children.Add(footer);content.Children.Add(Ui.Scroll(form));
-        var dialog = Ui.Dialog("Selecionar por atributos", content, 620, 440);
+        var dialog = Ui.Dialog(deleteMatches ? "Filtrar registros para excluir" : "Selecionar por atributos", content, 620, 440);
         accept.Click += async (_, _) =>
         {
             accept.IsEnabled=false;string caption=accept.Content?.ToString()??"Selecionar";accept.Content="Selecionando…";
@@ -357,14 +359,23 @@ internal sealed class VectorAttributeTable : DockPanel
                     }
                     return matches.ToArray();
                 });
-                updatingSelection=true;try{grid.SelectedItems.Clear();foreach(int row in selected)grid.SelectedItems.Add(grid.Items[row]);}finally{updatingSelection=false;}
+                var selectedRows=selected.ToHashSet();
+                updatingSelection=true;
+                try
+                {
+                    grid.SelectedItems.Clear();
+                    for(int row=0;row<table.Rows.Count;row++)table.Rows[row][SelectionColumn]=selectedRows.Contains(row);
+                    foreach(var row in grid.Items.OfType<DataRowView>().Where(row=>row[SelectionColumn] is true).ToArray())grid.SelectedItems.Add(row);
+                }
+                finally{updatingSelection=false;}
                 UpdateSelectionStatus();
                 dialog.DialogResult = true;
             }
             catch (Exception ex) { Ui.Alert("Não foi possível selecionar registros", ex.Message, Ui.MessageTone.Error); }
             finally{accept.Content=caption;accept.IsEnabled=true;}
         };
-        dialog.ShowDialog();
+        bool? result=dialog.ShowDialog();
+        if(deleteMatches&&result==true)_ = owner.Execute(()=>DeleteSelectedToNewShapefile(fromFilter:true));
     }
 
     private static ControlTemplate SwitchTemplate()
