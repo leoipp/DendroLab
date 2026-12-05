@@ -196,8 +196,9 @@ internal sealed class BiologicalAssetView : ToolFormView
             {
                 if(vector.SelectedIndex>=vectorPaths.Length||vectorKey.SelectedItem is not string shapeKey)
                     throw new InvalidOperationException("Selecione o campo de vínculo do shapefile.");
+                string shapePath=session.Resolve(vectorPaths[vector.SelectedIndex]);
                 string resultTable=TableStore.Tables(path).FirstOrDefault()??throw new InvalidDataException("A tabela do ativo biológico não foi encontrada.");
-                string updatedVector=await Task.Run(()=>CreateImaVectorCopy(session.Resolve(vectorPaths[vector.SelectedIndex]),path,resultTable,b,shapeKey));
+                string updatedVector=await Task.Run(()=>CreateImaVectorCopy(shapePath,path,resultTable,b,shapeKey));
                 session.AddFile(updatedVector);
                 owner.Log($"Cópia do shapefile com IMA7 e IMA7_CURVA adicionada ao Conteúdo: {Path.GetFileName(updatedVector)}.");
             }
