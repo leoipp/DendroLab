@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+using Dendro.Core.Configuration;
 using Dendro.Core.Tabular;
 
 namespace Dendro.Desktop;
@@ -69,6 +70,7 @@ internal sealed class VectorAttributeTable : DockPanel, IContextRibbonActions
         var clearAction=ContextRibbonActions.Action(owner,"Limpar seleção",CommandIconKind.ClearSelection,()=>grid.SelectedItems.Clear());
         deleteAction=ContextRibbonActions.Action(owner,"Excluir ▾",CommandIconKind.Remove,ShowDeleteMenu);
         var saveAction=ContextRibbonActions.Action(owner,"Salvar edições",CommandIconKind.Save,Save);
+        var exportAction=ContextRibbonActions.Action(owner,"Exportar para Excel",CommandIconKind.Export,()=>_=owner.Execute(ExportExcel));
         ribbonActions.Children.Add(ContextRibbonActions.Group(owner,"Campo",addAction,calculateAction));
         ribbonActions.Children.Add(ContextRibbonActions.Separator());
         ribbonActions.Children.Add(ContextRibbonActions.Group(owner,"Seleção",selectAction,invertAction,clearAction));
@@ -76,6 +78,8 @@ internal sealed class VectorAttributeTable : DockPanel, IContextRibbonActions
         ribbonActions.Children.Add(ContextRibbonActions.Group(owner,"Registros",deleteAction));
         ribbonActions.Children.Add(ContextRibbonActions.Separator());
         ribbonActions.Children.Add(ContextRibbonActions.Group(owner,"Edição",saveAction));
+        ribbonActions.Children.Add(ContextRibbonActions.Separator());
+        ribbonActions.Children.Add(ContextRibbonActions.Group(owner,"Exportação",exportAction));
         var footer = new DockPanel { Background = new SolidColorBrush(Color.FromRgb(247, 249, 251)), MinHeight = 30 };
         Button? selectedOnlyButton=null;
         selectedOnlyButton=Ui.IconButton("Mostrar somente os selecionados",CommandIconKind.SelectRows,()=>
@@ -138,6 +142,32 @@ internal sealed class VectorAttributeTable : DockPanel, IContextRibbonActions
         owner.Session.Touch();
         editStatus.Text = "Edições salvas no arquivo DBF";
         owner.Log("Tabela de atributos salva no shapefile.");
+    }
+
+    private async Task ExportExcel()
+    {
+        grid.CommitEdit(DataGridEditingUnit.Cell,true);
+        grid.CommitEdit(DataGridEditingUnit.Row,true);
+        string? output=Ui.SaveFile("Planilha Excel|*.xlsx",Path.GetFileNameWithoutExtension(dbf.FilePath)+"_atributos.xlsx");
+        if(output==null)return;
+        string[] headers=dbf.Fields.Select(field=>field.Name).ToArray();
+        object?[] ConvertRow(byte[] row)
+        {
+            var values=new object?[dbf.Fields.Count];
+            for(int index=0;index<dbf.Fields.Count;index++)
+            {
+                var field=dbf.Fields[index];string value=dbf.ReadValue(row,index);
+                values[index]=field.Type is 'N' or 'F' or 'I'
+                    &&double.TryParse(value,NumberStyles.Float,CultureInfo.InvariantCulture,out double number)
+                    ?number:value;
+            }
+            return values;
+        }
+        object?[][] rows=dbf.Rows.Select(ConvertRow).ToArray();
+        var cancellation=owner.OperationCancellation;
+        owner.StartTableOperation("Exportando tabela de atributos para Excel…");
+        await Task.Run(()=>ProjectStore.AtomicWrite(output,temporary=>StreamingExcelWriter.Write(temporary,headers,rows,cancellation),true),cancellation);
+        owner.Log($"Tabela de atributos exportada para Excel: {output}");
     }
 
     private void ShowDeleteMenu()
