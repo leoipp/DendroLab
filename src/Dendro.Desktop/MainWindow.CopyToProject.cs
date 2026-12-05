@@ -50,6 +50,65 @@ public partial class MainWindow
         return CopyPathsToProject(paths, useContentNames: true);
     }
 
+    private async Task ExportShapefileToFolder(string contentPath)
+    {
+        string source = Path.GetFullPath(Session.Resolve(contentPath));
+        if (!File.Exists(source)) throw new FileNotFoundException("O shapefile do projeto não foi encontrado.", source);
+        string? sourceDbf = Path.ChangeExtension(source, ".dbf");
+        string? sourceShx = Path.ChangeExtension(source, ".shx");
+        if (!File.Exists(sourceDbf) || !File.Exists(sourceShx))
+            throw new InvalidDataException("O shapefile precisa dos arquivos .dbf e .shx para ser exportado.");
+
+        var picker = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Exportar shapefile para uma pasta do computador",
+            Filter = "Shapefile (*.shp)|*.shp",
+            FileName = Path.GetFileName(source),
+            DefaultExt = ".shp",
+            AddExtension = true,
+            CheckPathExists = true,
+            OverwritePrompt = true,
+        };
+        if (picker.ShowDialog(this) != true) return;
+        string destination = Path.GetFullPath(picker.FileName);
+        if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Escolha uma pasta ou um nome diferente do shapefile que está no projeto.");
+
+        string outputStem = Path.Combine(Path.GetDirectoryName(destination)!, Path.GetFileNameWithoutExtension(destination));
+        var copies = new List<(string Source, string Destination)> { (source, destination) };
+        foreach (string extension in ShapefileSidecars)
+        {
+            string sidecarSource = extension == ".shp.xml" ? source + ".xml" : Path.ChangeExtension(source, extension);
+            if (!File.Exists(sidecarSource)) continue;
+            string sidecarDestination = extension == ".shp.xml" ? destination + ".xml" : outputStem + extension;
+            copies.Add((sidecarSource, sidecarDestination));
+        }
+
+        if (!File.Exists(destination) && copies.Skip(1).Any(copy => File.Exists(copy.Destination))
+            && !Ui.Confirm("Sobrescrever arquivos auxiliares?", "Já existem arquivos auxiliares com esse nome na pasta escolhida. Deseja substituí-los?", "Sobrescrever", destructive: true))
+            return;
+
+        string staging = Path.Combine(Path.GetDirectoryName(destination)!, ".dendrolab-export-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(staging);
+        try
+        {
+            var staged = copies.Select(copy => (copy.Source, Final: copy.Destination,
+                Temporary: Path.Combine(staging, Path.GetFileName(copy.Destination)))).ToArray();
+            StartTableOperation("Exportando shapefile do projeto…");
+            await Task.Run(() =>
+            {
+                foreach (var copy in staged) File.Copy(copy.Source, copy.Temporary);
+                foreach (var copy in staged.OrderBy(copy => string.Equals(copy.Final, destination, StringComparison.OrdinalIgnoreCase) ? 1 : 0))
+                    File.Move(copy.Temporary, copy.Final, overwrite: true);
+            });
+            Log($"Shapefile exportado para o computador: {destination}");
+        }
+        finally
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        }
+    }
+
     private async Task CopyPathsToProject(IEnumerable<string> sourcePaths, bool useContentNames = false)
     {
         if (Session.FilePath.Length == 0)

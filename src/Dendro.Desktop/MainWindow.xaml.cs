@@ -1085,7 +1085,7 @@ public partial class MainWindow : Window
                         foreach (var view in gisViews.Values) await view.RefreshSymbology(path);
                 });
                 Menu(item, "Abrir tabela de atributos", CommandIconKind.Table, () => OpenVectorAttributeTable(path));
-                Menu(item, "Exportar tabela de atributos para Excel…", CommandIconKind.Export, () => VectorAttributeTable.ExportShapefileAttributes(this, path));
+                Menu(item, "Exportar shapefile para pasta…", CommandIconKind.Export, () => ExportShapefileToFolder(path));
                 Menu(item, "Abrir no mapa", CommandIconKind.Map, () => OpenGISForLayer(path));
             }
             if (!missingSource && Session.Meta.Arr("sampling_results").Any(result => result.S("path") == path))

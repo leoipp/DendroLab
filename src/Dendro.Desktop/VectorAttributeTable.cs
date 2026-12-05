@@ -151,13 +151,6 @@ internal sealed class VectorAttributeTable : DockPanel, IContextRibbonActions
         await ExportAttributesToExcel(owner,dbf,table,Path.GetFileNameWithoutExtension(dbf.FilePath)+"_atributos.xlsx");
     }
 
-    internal static async Task ExportShapefileAttributes(MainWindow owner,string shapefile)
-    {
-        string resolved=owner.Session.Resolve(shapefile);
-        var prepared=await Task.Run(()=>Prepare(resolved));
-        await ExportAttributesToExcel(owner,prepared.Dbf,prepared.Table,Path.GetFileNameWithoutExtension(shapefile)+"_atributos.xlsx");
-    }
-
     private static async Task ExportAttributesToExcel(MainWindow owner,DbfTable dbf,DataTable table,string fileName)
     {
         string? output=Ui.SaveFile("Planilha Excel|*.xlsx",fileName);
