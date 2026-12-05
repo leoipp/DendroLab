@@ -274,36 +274,43 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            Log("Operação cancelada. Nenhum resultado parcial foi registrado.");
+            await Dispatcher.InvokeAsync(() => Log("Operação cancelada. Nenhum resultado parcial foi registrado."));
         }
         catch (Exception ex)
         {
-            Log(ex.Message);
-            Ui.Error(ex);
+            RecordOperationException(ex);
+            await Dispatcher.InvokeAsync(() =>
+            {
+                Log(ex.Message);
+                Ui.Error(ex);
+            });
         }
         finally
         {
-            operationCancellation = null;
-            CancelOperationButton.Visibility = Visibility.Collapsed;
-            busy = false;
-            if (ToolContent.Content is ProcessorView active && active.SourcesChanged)
+            await Dispatcher.InvokeAsync(() =>
             {
-                try
+                operationCancellation = null;
+                CancelOperationButton.Visibility = Visibility.Collapsed;
+                busy = false;
+                if (ToolContent.Content is ProcessorView active && active.SourcesChanged)
                 {
-                    active.Capture();
-                    processor = new ProcessorView(this, Session);
-                    SetTool(processor);
+                    try
+                    {
+                        active.Capture();
+                        processor = new ProcessorView(this, Session);
+                        SetTool(processor);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log(ex.Message);
+                    }
                 }
-                catch (Exception ex)
-                {
-                    Log(ex.Message);
-                }
-            }
-            RefreshEnabled();
-            Progress.IsIndeterminate = false;
-            SetProgress(succeeded ? 100 : 0);
-            if (succeeded) progressHideTimer.Start();
-            else ProgressDisplay.Visibility = Visibility.Collapsed;
+                RefreshEnabled();
+                Progress.IsIndeterminate = false;
+                SetProgress(succeeded ? 100 : 0);
+                if (succeeded) progressHideTimer.Start();
+                else ProgressDisplay.Visibility = Visibility.Collapsed;
+            });
         }
     }
 
@@ -311,6 +318,18 @@ public partial class MainWindow : Window
     {
         Progress.Value = Math.Clamp(value, Progress.Minimum, Progress.Maximum);
         ProgressPercent.Text = $"{Progress.Value:0}%";
+    }
+
+    private static void RecordOperationException(Exception exception)
+    {
+        try
+        {
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DENDRO");
+            Directory.CreateDirectory(folder);
+            File.AppendAllText(Path.Combine(folder, "errors.log"), $"[{DateTimeOffset.Now:O}] {exception}{Environment.NewLine}{Environment.NewLine}");
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     internal IProgress<TableProgress> StartTableOperation(string message)

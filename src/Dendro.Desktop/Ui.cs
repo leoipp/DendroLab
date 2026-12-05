@@ -129,11 +129,11 @@ internal static partial class Ui
             }
             catch (Exception ex)
             {
-                Error(ex);
+                await b.Dispatcher.InvokeAsync(() => Error(ex));
             }
             finally
             {
-                b.IsEnabled = true;
+                await b.Dispatcher.InvokeAsync(() => b.IsEnabled = true);
             }
         };
         return b;
