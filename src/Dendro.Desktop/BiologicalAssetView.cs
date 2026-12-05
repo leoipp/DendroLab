@@ -12,7 +12,7 @@ namespace Dendro.Desktop;
 internal sealed class BiologicalAssetView : ToolFormView
 {
     private readonly MainWindow owner;private readonly ProjectSession session;private string[] paths=[];private bool loading;
-    private readonly ComboBox basis=Ui.Combo([]),processed=Ui.Combo([]),baseSheet=Ui.Combo([]),processedSheet=Ui.Combo([]),baseKey=Ui.Combo([]),curveId=Ui.Combo([]),plantingDate=Ui.Combo([]),processingKey=Ui.Combo([]),date=Ui.Combo([]),volume=Ui.Combo([]),inventory=Ui.Combo(["Todos","IFC","IFPC"]),vector=Ui.Combo([]);
+    private readonly ComboBox basis=Ui.Combo([]),processed=Ui.Combo([]),baseSheet=Ui.Combo([]),processedSheet=Ui.Combo([]),baseKey=Ui.Combo([]),curveId=Ui.Combo([]),plantingDate=Ui.Combo([]),processingKey=Ui.Combo([]),date=Ui.Combo([]),volume=Ui.Combo([]),inventory=Ui.Combo(["Todos","IFC","IFPC"]),vector=Ui.Combo([]),vectorKey=Ui.Combo([]);
     private readonly StackPanel baseTables=new(){Visibility=Visibility.Collapsed},processedTables=new(){Visibility=Visibility.Collapsed};
     private string[] vectorPaths=[];
     private readonly ListBox columns=new(){SelectionMode=SelectionMode.Multiple,MinHeight=150,MaxHeight=300};
@@ -32,7 +32,8 @@ internal sealed class BiologicalAssetView : ToolFormView
         Ui.Field(form,"Arquivo / conjunto do processamento",processed);Ui.Field(processedTables,"Tabela ou aba do processamento",processedSheet);form.Children.Add(processedTables);
         Ui.Section(form,"Vetor para receber os valores de IMA");
         Ui.Field(form,"Vetor do Conteúdo",vector);
-        Ui.AddHelp(form,"Opcional. Ao gerar o ativo, cria uma cópia do shapefile no Conteúdo, cria IMA7 e IMA7_CURVA na tabela de atributos e copia os valores do resultado do ativo por PROCV, usando no vetor a mesma coluna escolhida como vínculo na base. O original é preservado.");
+        Ui.Field(form,"Coluna de vínculo no vetor",vectorKey);
+        Ui.AddHelp(form,"Opcional. Ao gerar o ativo, cria uma cópia do shapefile no Conteúdo, cria IMA7 e IMA7_CURVA e copia os valores prontos do resultado por PROCV. A coluna do vetor é pré-selecionada com o mesmo nome da chave da base, mas pode ser escolhida aqui. O original é preservado.");
         Ui.Section(form,"Vínculo entre a base e o processamento");
         Ui.Field(form,"Coluna de vínculo na base que receberá os resultados",baseKey);
         Ui.Field(form,"Coluna correspondente na tabela do processamento",processingKey);
@@ -94,8 +95,14 @@ internal sealed class BiologicalAssetView : ToolFormView
         processed.SelectionChanged+=async(_,_)=>{if(!loading)await owner.Execute(()=>LoadTables(true));};
         baseSheet.SelectionChanged+=async(_,_)=>{if(!loading)await owner.Execute(()=>LoadColumns(false));};
         processedSheet.SelectionChanged+=async(_,_)=>{if(!loading)await owner.Execute(()=>LoadColumns(true));};
+        vector.SelectionChanged+=async(_,_)=>{if(!loading)await owner.Execute(LoadVectorColumns);};
+        baseKey.SelectionChanged+=(_,_)=>
+        {
+            if(baseKey.SelectedItem is string key&&vectorKey.Items.Contains(key))vectorKey.SelectedItem=key;
+        };
         foreach(var (control,id) in new[]{(basis,"Base"),(processed,"Processing"),(baseKey,"BaseKey"),(curveId,"CurveId"),(plantingDate,"PlantingDate"),(processingKey,"ProcessingKey"),(date,"Date"),(volume,"Volume")})System.Windows.Automation.AutomationProperties.SetAutomationId(control,"BiologicalAsset."+id);
         System.Windows.Automation.AutomationProperties.SetAutomationId(vector,"BiologicalAsset.Vector");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(vectorKey,"BiologicalAsset.VectorKey");
         System.Windows.Automation.AutomationProperties.SetAutomationId(throughYear,"BiologicalAsset.ThroughYear");
     }
     internal async Task Initialize()
@@ -110,6 +117,17 @@ internal sealed class BiologicalAssetView : ToolFormView
         if(basis.SelectedIndex>=0)await LoadTables(false);
         if(processed.SelectedIndex>=0)await LoadTables(true);
         if(vector.Items.Count>0)vector.SelectedIndex=-1;
+    }
+    private async Task LoadVectorColumns()
+    {
+        if(vector.SelectedIndex<0||vector.SelectedIndex>=vectorPaths.Length){vectorKey.ItemsSource=Array.Empty<string>();return;}
+        string path=session.Resolve(vectorPaths[vector.SelectedIndex]);
+        string[] fields=await Task.Run(()=>DbfTable.Read(Path.ChangeExtension(path,".dbf")).Fields.Select(field=>field.Name).ToArray());
+        vectorKey.ItemsSource=fields;
+        string? baseColumn=baseKey.SelectedItem as string;
+        vectorKey.SelectedItem=fields.FirstOrDefault(field=>field.Equals(baseColumn,StringComparison.OrdinalIgnoreCase))
+            ??fields.FirstOrDefault(field=>field.Equals("Talhão",StringComparison.OrdinalIgnoreCase)||field.Equals("Talhao",StringComparison.OrdinalIgnoreCase)||field.Equals("Chave",StringComparison.OrdinalIgnoreCase));
+        if(vectorKey.SelectedIndex<0&&fields.Length>0)vectorKey.SelectedIndex=0;
     }
     private async Task LoadTables(bool processing)
     {
@@ -165,8 +183,8 @@ internal sealed class BiologicalAssetView : ToolFormView
             ||finalYear<1800||finalYear>9999))throw new InvalidOperationException("Informe um ano final entre 1800 e 9999.");
         if(useModelWhenMissing.IsChecked==true&&!projectionRequested)
             throw new InvalidOperationException("Para usar o modelo direto, selecione o ID da curva e a data de plantio na base.");
-        if(vector.SelectedIndex>=0&&!projectionRequested)
-            throw new InvalidOperationException("Para gravar IMA7 no shapefile, selecione uma curva de projeção.");
+        if(vector.SelectedIndex>=0&&(!projectionRequested||vectorKey.SelectedItem is not string))
+            throw new InvalidOperationException("Para gravar IMA7 no shapefile, selecione uma curva de projeção e a coluna de vínculo do vetor.");
         string outputName=TableTools.SuggestedName(name.Text);if(string.IsNullOrWhiteSpace(outputName))throw new InvalidOperationException("Informe o nome do resultado.");
         string path=Path.Combine(session.ProjectWorkFolder(),outputName+".dlb");
         if(CompactBankFile.Exists(session.Resolve(Path.Combine(session.Meta.S("database_path"),outputName+".dlb"))))throw new InvalidOperationException("Já existe uma tabela com esse nome no arquivo do projeto. Escolha outro nome.");
@@ -182,11 +200,11 @@ internal sealed class BiologicalAssetView : ToolFormView
             var result=await Task.Run(()=>BiologicalAsset.Join(source,processing,options,path,cancellation,progress));
             if(vector.SelectedIndex>=0)
             {
-                if(vector.SelectedIndex>=vectorPaths.Length)
-                    throw new InvalidOperationException("Selecione o shapefile que receberá IMA7.");
+                if(vector.SelectedIndex>=vectorPaths.Length||vectorKey.SelectedItem is not string shapeKey)
+                    throw new InvalidOperationException("Selecione o shapefile e a coluna de vínculo que receberão IMA7.");
                 string shapePath=session.Resolve(vectorPaths[vector.SelectedIndex]);
                 string resultTable=TableStore.Tables(path).FirstOrDefault()??throw new InvalidDataException("A tabela do ativo biológico não foi encontrada.");
-                var vectorResult=await Task.Run(()=>CreateImaVectorCopy(shapePath,path,resultTable,b));
+                var vectorResult=await Task.Run(()=>CreateImaVectorCopy(shapePath,path,resultTable,b,shapeKey));
                 session.AddFile(vectorResult.Path);
                 owner.Log($"Cópia do shapefile adicionada ao Conteúdo: {Path.GetFileName(vectorResult.Path)}. PROCV por {b}: {vectorResult.Matched:N0}/{vectorResult.Total:N0} registros; IMA7 preenchido em {vectorResult.ImaFilled:N0} e IMA7_CURVA em {vectorResult.CurveFilled:N0}.");
             }
@@ -213,7 +231,7 @@ internal sealed class BiologicalAssetView : ToolFormView
         finally{if(File.Exists(path))File.Delete(path);}
     }
 
-    private static (string Path,int Total,int Matched,int ImaFilled,int CurveFilled) CreateImaVectorCopy(string sourceShape,string assetPath,string tableName,string keyColumn)
+    private static (string Path,int Total,int Matched,int ImaFilled,int CurveFilled) CreateImaVectorCopy(string sourceShape,string assetPath,string tableName,string baseKey,string shapeKey)
     {
         if(!File.Exists(sourceShape))throw new FileNotFoundException("O shapefile selecionado não existe mais.",sourceShape);
         string directory=Path.GetDirectoryName(sourceShape)!,stem=Path.GetFileNameWithoutExtension(sourceShape);
@@ -230,9 +248,9 @@ internal sealed class BiologicalAssetView : ToolFormView
         }
         var (dbf,attributes)=VectorAttributeTable.Prepare(shapefile);
         int vectorKeyIndex=attributes.Columns.Cast<DataColumn>().Select((column,index)=>(column,index))
-            .FirstOrDefault(item=>item.column.ColumnName.Equals(keyColumn,StringComparison.OrdinalIgnoreCase)).index;
-        if(vectorKeyIndex<0||!attributes.Columns[vectorKeyIndex].ColumnName.Equals(keyColumn,StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException($"O shapefile não tem a coluna '{keyColumn}' selecionada como vínculo na base.");
+            .FirstOrDefault(item=>item.column.ColumnName.Equals(shapeKey,StringComparison.OrdinalIgnoreCase)).index;
+        if(vectorKeyIndex<0||!attributes.Columns[vectorKeyIndex].ColumnName.Equals(shapeKey,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"A coluna de vínculo '{shapeKey}' não existe no DBF do shapefile.");
         bool numericKey=dbf.Fields[vectorKeyIndex].Type is 'N' or 'F' or 'I';
         string NormalizeKey(string value)
         {
@@ -243,9 +261,9 @@ internal sealed class BiologicalAssetView : ToolFormView
         int matched=0,imaFilled=0,curveFilled=0;
         using(var asset=new TableCursor(new TableSource(assetPath,tableName)))
         {
-            int keyIndex=Array.FindIndex(asset.Columns,column=>column.Equals(keyColumn,StringComparison.OrdinalIgnoreCase));
+            int keyIndex=Array.FindIndex(asset.Columns,column=>column.Equals(baseKey,StringComparison.OrdinalIgnoreCase));
             int imaIndex=asset.Columns.Length-2,curveIndex=asset.Columns.Length-1;
-            if(keyIndex<0)throw new InvalidDataException($"A coluna de vínculo '{keyColumn}' não existe no resultado do ativo biológico.");
+            if(keyIndex<0)throw new InvalidDataException($"A coluna de vínculo '{baseKey}' não existe no resultado do ativo biológico.");
             if(imaIndex<0||!asset.Columns[imaIndex].StartsWith("IMA7",StringComparison.OrdinalIgnoreCase)
                 ||!asset.Columns[curveIndex].StartsWith("IMA7-Curva",StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Ative a projeção e confirme a curva para calcular IMA7 e IMA7-Curva antes de atualizar o shapefile.");
