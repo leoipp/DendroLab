@@ -184,6 +184,8 @@ internal static class SettingsView
         table.Rows.Add("Conteúdos", "Ctrl+Alt+↑", "Expandir todas as pastas");
         table.Rows.Add("Conteúdos", "Ctrl+Alt+↓", "Recolher todas as pastas");
         table.Rows.Add("GIS", "Ctrl+T", "Abrir a tabela de atributos do shapefile selecionado");
+        table.Rows.Add("Tabela de atributos", "Ctrl+A", "Selecionar todas as linhas visíveis");
+        table.Rows.Add("Tabela de atributos", "Ctrl+C", "Copiar linhas e cabeçalhos para colar no Excel");
         table.Rows.Add("Projeto", "Ctrl+S", "Salvar o projeto");
         table.Rows.Add("Painéis", "Ctrl+Shift+K", "Mostrar Ferramentas e focar a busca");
         table.Rows.Add("Painéis", "Ctrl+Shift+L", "Mostrar Conteúdos e focar a busca");

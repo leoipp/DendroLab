@@ -182,13 +182,13 @@ public static class BiologicalAsset
             }
             alternatives.Add((baseIndex, fallback.Label.Length > 0 ? fallback.Label : fallback.Source.Path + " / " + fallback.Source.Table, items, mixedKeys));
         }
-        bool Usable(Latest? match, bool isMixed) => match is { Conflict: false } && !isMixed
-            && (!project || TryNumber(match.Values[volumeField], out double v) && v > 0);
         (Latest? Match, string Origin, bool Mixed, bool Alternative) Resolve(object?[] row)
         {
             string id = Key(row[baseKey]);
             latest.TryGetValue(id, out var primary);
             bool mixed = mixedUnits.Contains(id);
+            bool Usable(Latest? match, bool isMixed) => match is { Conflict: false } && !isMixed
+                && (!project || TryNumber(match.Values[volumeField], out double v) && v > 0);
             if (Usable(primary, mixed)) return (primary, processed.Path + " / " + processed.Table, false, false);
             foreach (var alternative in alternatives)
             {
@@ -209,7 +209,7 @@ public static class BiologicalAsset
                 cancellation.ThrowIfCancellationRequested();
                 var resolved = Resolve(row);
                 var match = resolved.Match;
-                bool hasMeasurement = Usable(match, resolved.Mixed);
+                bool hasMeasurement = match is { Conflict: false } && !resolved.Mixed;
                 if (!hasMeasurement && !options.UseModelWhenMissing) continue;
                 double planted = Date(row[plantingCol]);
                 if (!hasMeasurement && (!double.IsFinite(planted) || DateTime.FromOADate(planted).Year >= 9999)) continue;
@@ -249,12 +249,10 @@ public static class BiologicalAsset
                     var resolved = Resolve(row);
                     var match = resolved.Match;
                     bool mixed = resolved.Mixed;
-                    bool valid = Usable(match, mixed);
-                    bool invalidObservedVolume = project && match is { Conflict: false } && !mixed && !valid;
                     string state = match == null ? "Sem medição válida" : mixed ? "Chave reúne parcelas distintas"
-                        : match.Conflict ? "Conflito na data mais recente" : invalidObservedVolume ? "Volume observado inválido" : "Vinculado";
-                    if (match == null || invalidObservedVolume) missing++; else if (!valid) ambiguous++; else linked++;
-                    if (invalidObservedVolume) invalidVolume++;
+                        : match.Conflict ? "Conflito na data mais recente" : "Vinculado";
+                    bool valid = match is { Conflict: false } && !mixed;
+                    if (match == null) missing++; else if (!valid) ambiguous++; else linked++;
                     if (valid && resolved.Alternative) fallbackLinked++;
                     bool model = project && options.UseModelWhenMissing && !valid;
                     object?[] result = [.. row, .. (valid ? match!.Values : new object?[fields.Length]),
@@ -269,11 +267,7 @@ public static class BiologicalAsset
                         if (curves.TryGetValue(curveCode, out var summaryCurve))
                         {
                             double curveIma7 = Evaluate(summaryCurve, 7) / 7;
-                            if (double.IsFinite(curveIma7) && curveIma7 >= 0)
-                            {
-                                result[^1] = curveIma7;
-                                if (model) result[^2] = curveIma7;
-                            }
+                            if (double.IsFinite(curveIma7) && curveIma7 >= 0) result[^1] = curveIma7;
                         }
                         if (valid || model) ProjectRow();
                     }

@@ -435,6 +435,7 @@ Ao renomear um conteúdo, grupo ou gráfico, o campo de nome aparece na própria
 | Ctrl+F1 | Fixar ou desafixar a faixa de opções |
 | Ctrl+Alt+← / → ou Ctrl+Shift+← / → | Navegar entre gráficos salvos |
 | Ctrl+C / Ctrl+V | Copiar / colar células nas grades compatíveis |
+| Tabela de atributos: Ctrl+A / Ctrl+C | Selecionar todas as linhas visíveis e copiar linhas com cabeçalhos para colar no Excel |
 
 ## Configurações: inventário, colunas e unidades
 ### Mapeamento
@@ -543,7 +544,7 @@ NOAA oferece RGB e NDVI com periodicidade semanal, mensal ou anual para o NDVI. 
 
 Sentinel-2 permite buscar cenas L2A por intervalo e cobertura de nuvens. Selecione a cena, o produto (RGB, falso colorido, NDVI, EVI, NDMI, NDWI ou SAVI) e a resolução. A geração mascara nuvens, sombras e neve e usa a conta Sentinel Hub/Copernicus configurada em Configurações. Credenciais ficam protegidas no perfil Windows, fora do projeto.
 
-No menu do vetor em Conteúdos, Abrir tabela de atributos permite editar e salvar os atributos no DBF. A ferramenta GIS pode exibir GeoTIFF e PNG georreferenciado acompanhado de seus arquivos de referência.
+No menu do vetor em Conteúdos, Abrir tabela de atributos permite editar e salvar os atributos no DBF. Na tabela, use Ctrl+A para selecionar as linhas visíveis e Ctrl+C para copiar campos e cabeçalhos; cole no Excel. A ferramenta GIS pode exibir GeoTIFF e PNG georreferenciado acompanhado de seus arquivos de referência.
 
 ## Painéis e navegação
 

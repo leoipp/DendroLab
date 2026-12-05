@@ -56,6 +56,7 @@ internal sealed class VectorAttributeTable : DockPanel, IContextRibbonActions
             grid.Columns.Add(new DataGridTextColumn { Header = field.Name, SortMemberPath = field.Name, Binding = new Binding("[" + field.Name + "]") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, IsReadOnly = !field.Editable, MinWidth = 100, Width = DataGridLength.SizeToHeader });
         }
         view=table.DefaultView;grid.ItemsSource = view;
+        DataGridClipboard.Attach(grid);
         grid.CellEditEnding += (_, e) => { if (e.EditAction == DataGridEditAction.Commit) MarkDirty(); };
         grid.SelectionChanged += (_, e) => { if(!updatingSelection)UpdateSelectionStatus(e); };
         grid.PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { grid.CommitEdit(); } };
