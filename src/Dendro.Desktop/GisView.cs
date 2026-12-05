@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.Diagnostics;
@@ -24,6 +25,7 @@ using Dendro.Core;
 namespace Dendro.Desktop;
 
 internal sealed record GisFeature(int Type, Point[][] Parts, int Round = 0, int RecordIndex = -1, Rect Bounds = default);
+internal sealed record GisLayerFeatureHit(GisLayer Layer, GisFeature Feature);
 internal sealed record GisBasemapSource(string Id, string Name, string? TileUrl, string Attribution, string AttributionUrl)
 {
     internal static readonly GisBasemapSource[] Available =
@@ -63,11 +65,28 @@ internal sealed class GisLayer
     internal GisLayer(string path,string name,GisFeature[] features,Rect extent,string? warning)
     {
         Path=path;Name=name;Features=features;Extent=extent;Warning=warning;
-        var level=Enumerable.Range(0,features.Length).OrderBy(i=>features[i].Bounds.X+features[i].Bounds.Width/2)
-            .Chunk(64).Select(indices=>new IndexNode(Union(indices.Select(i=>features[i].Bounds)),indices,null)).ToArray();
-        while(level.Length>1)level=level.OrderBy(node=>node.Bounds.X+node.Bounds.Width/2)
-            .Chunk(64).Select(children=>new IndexNode(Union(children.Select(node=>node.Bounds)),null,children)).ToArray();
+        var level=PackSpatially(Enumerable.Range(0,features.Length).ToArray(),i=>features[i].Bounds)
+            .Select(indices=>new IndexNode(Union(indices.Select(i=>features[i].Bounds)),indices,null)).ToArray();
+        while(level.Length>1)level=PackSpatially(level,node=>node.Bounds)
+            .Select(children=>new IndexNode(Union(children.Select(node=>node.Bounds)),null,children)).ToArray();
         featureIndex=level.FirstOrDefault();
+    }
+    private static T[][] PackSpatially<T>(T[] items,Func<T,Rect> bounds)
+    {
+        const int capacity=64;
+        if(items.Length<=capacity)return [items];
+        int slices=(int)Math.Ceiling(Math.Sqrt(items.Length/(double)capacity));
+        int sliceSize=(int)Math.Ceiling(items.Length/(double)slices);
+        var ordered=items.OrderBy(item=>bounds(item).X+bounds(item).Width/2).ToArray();
+        var result=new List<T[]>((items.Length+capacity-1)/capacity);
+        for(int start=0;start<ordered.Length;start+=sliceSize)
+        {
+            int length=Math.Min(sliceSize,ordered.Length-start);
+            var strip=new T[length];Array.Copy(ordered,start,strip,0,length);
+            strip=strip.OrderBy(item=>bounds(item).Y+bounds(item).Height/2).ToArray();
+            result.AddRange(strip.Chunk(capacity));
+        }
+        return result.ToArray();
     }
     internal int[] Query(Rect bounds)
     {
@@ -79,6 +98,8 @@ internal sealed class GisLayer
         }
         return result.ToArray();
     }
+    internal (DbfTable.Field[] Fields, string[] Values) ReadAttributes(int recordIndex)
+        => DbfTable.ReadRecord(System.IO.Path.ChangeExtension(Path, ".dbf"), recordIndex, 40);
     private static Rect Union(IEnumerable<Rect> rectangles)
     { using var iterator=rectangles.GetEnumerator();if(!iterator.MoveNext())return Rect.Empty;Rect result=iterator.Current;while(iterator.MoveNext())result.Union(iterator.Current);return result; }
 }
@@ -91,9 +112,11 @@ internal sealed class GisView : DockPanel, IDisposable
     private readonly List<GisLayer> layers = new();
     private readonly List<GisRasterLayer> rasters = new();
     private readonly Popup identifyPopup = new() { StaysOpen = false, AllowsTransparency = true, Placement = System.Windows.Controls.Primitives.PlacementMode.RelativePoint };
+    private readonly TextBlock mapReadout = new() { FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(39, 61, 82)) };
     private bool disposed;
     internal IReadOnlyList<GisLayer> VectorLayers => layers;
     internal bool IdentifyMode => map.IdentifyMode;
+    internal GisMeasurementMode MeasurementMode => map.MeasurementMode;
 
     internal GisView(ProjectSession session) : this(session,
         session.Files.Where(path => Path.GetExtension(path).Equals(".shp", StringComparison.OrdinalIgnoreCase) || IsSupportedRaster(path)).ToArray(),
@@ -105,9 +128,19 @@ internal sealed class GisView : DockPanel, IDisposable
         this.layerPaths = layerPaths;
         Background = Brushes.White;
         map.IdentifyRequested += IdentifyAt;
+        map.ReadoutChanged += UpdateMapReadout;
+        map.MeasurementChanged += UpdateMapReadout;
         map.BasemapSource = source;
         var mapHost = new Grid();
         mapHost.Children.Add(map);
+        var readout = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(225, 255, 255, 255)),
+            CornerRadius = new CornerRadius(3), Padding = new Thickness(7, 4, 7, 4), Margin = new Thickness(8),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
+            Child = mapReadout,
+        };
+        mapHost.Children.Add(readout);
         var credit = new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(225, 255, 255, 255)),
@@ -136,6 +169,7 @@ internal sealed class GisView : DockPanel, IDisposable
     {
         identifyPopup.IsOpen = false;
         Point worldPoint = map.WorldAt(screenPoint);
+        var vectorHits = map.HitTest(screenPoint);
         var activeRasters = rasters.Where(raster => raster.Visible
             && Path.GetExtension(raster.Path) is string extension
             && (extension.Equals(".tif", StringComparison.OrdinalIgnoreCase)
@@ -152,22 +186,47 @@ internal sealed class GisView : DockPanel, IDisposable
         }).ToArray());
         if (disposed) return;
 
-        var content = new StackPanel { MinWidth = 210, MaxWidth = 420, Margin = new Thickness(12) };
-        content.Children.Add(Ui.Text("Identificação do pixel", 15));
-        content.Children.Add(Ui.Text($"Coordenada do mapa (EPSG:3857): X {worldPoint.X:0.###} · Y {worldPoint.Y:0.###}", 11));
-        if (values.Length == 0)
-            content.Children.Add(Ui.Text("Não há rasters numéricos visíveis neste mapa."));
+        var attributes = await Task.Run(() => vectorHits.Select(hit =>
+        {
+            try
+            {
+                int rowIndex = hit.Feature.RecordIndex;
+                var record = hit.Layer.ReadAttributes(rowIndex);
+                return (hit.Layer.Name, Fields: record.Fields.Select((field, index) => (Name: field.Name, Value: record.Values[index])).ToArray(), Error: (string?)null);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException)
+            { return (hit.Layer.Name, Fields: Array.Empty<(string Name, string Value)>(), Error: ex.Message); }
+        }).ToArray());
+        if (disposed) return;
+
+        var lonLat = GisMapCanvas.ToLonLat(worldPoint);
+        var content = new StackPanel { MinWidth = 260, MaxWidth = 440, Margin = new Thickness(12) };
+        content.Children.Add(Ui.Text("Identificar feições e pixels", 15));
+        content.Children.Add(Ui.Text($"Longitude {lonLat.X:0.######} · Latitude {lonLat.Y:0.######}", 11));
+        if (attributes.Length == 0)
+            content.Children.Add(Ui.Text("Nenhuma feição vetorial encontrada perto do ponto."));
         else
+            foreach (var hit in attributes)
+            {
+                content.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromRgb(226, 232, 240)), Margin = new Thickness(0, 7, 0, 5) });
+                content.Children.Add(Ui.Text(hit.Name, 12));
+                if (hit.Error != null) content.Children.Add(Ui.Text("Atributos indisponíveis: " + hit.Error, 11));
+                else foreach (var field in hit.Fields)
+                    content.Children.Add(Ui.Text($"{field.Name}: {LimitIdentifyValue(field.Value)}", 11));
+                if (hit.Fields.Length >= 40) content.Children.Add(Ui.Text("Exibindo os primeiros 40 campos.", 10));
+            }
+        if (values.Length > 0)
             foreach (var sample in values)
             {
                 content.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromRgb(226, 232, 240)), Margin = new Thickness(0, 7, 0, 5) });
-                content.Children.Add(Ui.Text(sample.Name, 12));
-                content.Children.Add(Ui.Text(sample.Value, 12));
+                content.Children.Add(Ui.Text("Raster · " + sample.Name, 12));
+                content.Children.Add(Ui.Text(sample.Value, 11));
             }
+        else content.Children.Add(Ui.Text("Nenhum raster numérico visível para consultar.", 10));
         identifyPopup.Child = new Border
         {
             Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(148, 163, 184)), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6), Child = content,
+            CornerRadius = new CornerRadius(6), Child = new ScrollViewer { MaxHeight = 520, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = content },
             Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 12, ShadowDepth = 3, Opacity = 0.22 },
         };
         identifyPopup.PlacementTarget = map;
@@ -175,6 +234,13 @@ internal sealed class GisView : DockPanel, IDisposable
         identifyPopup.VerticalOffset = screenPoint.Y + 8;
         identifyPopup.IsOpen = true;
     }
+
+    private static string LimitIdentifyValue(string value) => value.Length <= 200 ? value : value[..197] + "…";
+
+    private void UpdateMapReadout(string text) => mapReadout.Text = text;
+
+    internal void ToggleMeasureDistance() => map.ToggleMeasurement(GisMeasurementMode.Distance);
+    internal void ToggleMeasureArea() => map.ToggleMeasurement(GisMeasurementMode.Area);
 
     private int RasterEpsgOverride(string resolvedPath)
     {
@@ -283,6 +349,7 @@ internal sealed class GisView : DockPanel, IDisposable
             await ReadCategories(layer);
             if (layer.CategoryWarning != null) Ui.Alert("Simbologia", layer.CategoryWarning, Ui.MessageTone.Warning);
         }
+        map.ClearSymbolCache();
         map.InvalidateVisual();
     }
 
@@ -319,18 +386,34 @@ internal sealed class GisView : DockPanel, IDisposable
     }
 }
 
+internal enum GisMeasurementMode { None, Distance, Area }
+
 internal sealed class GisMapCanvas : FrameworkElement, IDisposable
 {
+    private sealed record SymbolResources(VectorSymbology Style,Brush? Fill,Pen? Pen,Brush? PointFill,Pen? PointPen);
+    private readonly record struct SymbolKey(VectorSymbology Style,string Category,bool Line,int Lod);
     private const double EarthRadius = 6378137d;
     private const double WorldWidth = 2d * Math.PI * EarthRadius;
+    private const long GeometryCacheVertexBudget = 2_000_000;
+    private const long TileCacheByteBudget = 96L * 1024 * 1024;
+    private static readonly SemaphoreSlim GeometryWorkers = new(Math.Max(1, Environment.ProcessorCount / 2));
     private static readonly HttpClient Http = CreateHttpClient();
     private static readonly SemaphoreSlim Requests = new(4, 4);
     private static readonly string TileCache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DENDRO", "map-tiles");
-    private readonly Dictionary<(int Z, int X, int Y), BitmapSource> tiles = new();
-    private readonly HashSet<(int Z, int X, int Y)> pending = new();
-    private readonly Dictionary<(int Z, int X, int Y), DateTimeOffset> retryAfter = new();
+    private readonly Dictionary<(string Source,int Z,int X,int Y), BitmapSource> tiles = new();
+    private readonly Dictionary<(string Source,int Z,int X,int Y),LinkedListNode<(string Source,int Z,int X,int Y)>> tileLruNodes=new();
+    private readonly LinkedList<(string Source,int Z,int X,int Y)> tileLru=new();
+    private long tileCacheBytes;
+    private readonly HashSet<(string Source,int Z, int X, int Y)> pending = new();
+    private readonly Dictionary<(string Source,int Z, int X, int Y), DateTimeOffset> retryAfter = new();
     private readonly Dictionary<GeometryKey, Geometry> geometryCache = new();
+    private readonly Dictionary<SymbolKey, SymbolResources?> symbolCache=new();
+    private readonly Dictionary<GeometryKey, int> geometryVertices = new();
+    private readonly Dictionary<GeometryKey, LinkedListNode<GeometryKey>> geometryLruNodes = new();
+    private readonly LinkedList<GeometryKey> geometryLru = new();
     private readonly HashSet<GeometryKey> geometryPending = new();
+    private readonly ConcurrentQueue<(GeometryKey Key, StreamGeometry Geometry, int Vertices)> completedGeometry = new();
+    private readonly System.Windows.Threading.DispatcherTimer geometryFlushTimer;
     private readonly CancellationTokenSource cancellation = new();
     private IReadOnlyList<GisLayer> layers = Array.Empty<GisLayer>();
     private IReadOnlyList<GisRasterLayer> rasters = Array.Empty<GisRasterLayer>();
@@ -341,17 +424,28 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
     private Point dragCenter;
     private bool dragging;
     private bool identifyMode;
+    private GisMeasurementMode measurementMode;
+    private readonly List<Point> measurementPoints = [];
     private bool hasCenter;
     private bool disposed;
     private GisBasemapSource basemapSource = GisBasemapSource.Available[0];
-    private readonly record struct GeometryKey(GisLayer Layer,int Feature,int Lod);
+    private readonly record struct GeometryKey(GisLayer Layer,int Feature,int Lod,bool Coarse);
     internal GisBasemapSource BasemapSource { get => basemapSource; set { basemapSource = value; InvalidateVisual(); } }
     internal bool IdentifyMode
     {
         get => identifyMode;
-        set { identifyMode = value; Cursor = value ? Cursors.Cross : Cursors.SizeAll; }
+        set
+        {
+            identifyMode = value;
+            if (value) { measurementMode = GisMeasurementMode.None; measurementPoints.Clear(); }
+            Cursor = value ? Cursors.Cross : measurementMode == GisMeasurementMode.None ? Cursors.SizeAll : Cursors.Cross;
+            InvalidateVisual();
+        }
     }
+    internal GisMeasurementMode MeasurementMode => measurementMode;
     internal event Action<Point>? IdentifyRequested;
+    internal event Action<string>? ReadoutChanged;
+    internal event Action<string>? MeasurementChanged;
     internal bool ShowBasemap
     {
         get => BasemapSource.TileUrl != null;
@@ -363,18 +457,33 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
         ClipToBounds = true;
         Focusable = true;
         Cursor = Cursors.SizeAll;
+        geometryFlushTimer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background)
+        { Interval=TimeSpan.FromMilliseconds(35) };
+        geometryFlushTimer.Tick+=(_,_)=>FlushCompletedGeometries();
         MouseWheel += (_, e) =>
         {
             double next = Math.Clamp(zoom + (e.Delta > 0 ? 0.5 : -0.5), 1, 19);
             if (Math.Abs(next - zoom) < 0.001) return;
+            Point anchor = WorldAt(e.GetPosition(this));
             zoom = next;
-            geometryCache.Clear();
+            Point position = e.GetPosition(this);
+            double scale = PixelScale(zoom);
+            center = new Point(anchor.X - (position.X - ActualWidth / 2) / scale,
+                anchor.Y + (position.Y - ActualHeight / 2) / scale);
             InvalidateVisual();
         };
         Point identifyOrigin = default;
         bool identifyPressed = false;
         MouseLeftButtonDown += (_, e) =>
         {
+            if (measurementMode != GisMeasurementMode.None)
+            {
+                measurementPoints.Add(WorldAt(e.GetPosition(this)));
+                InvalidateVisual();
+                MeasurementChanged?.Invoke(MeasurementText());
+                e.Handled = true;
+                return;
+            }
             if (IdentifyMode)
             {
                 identifyPressed = true;
@@ -391,6 +500,17 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
         };
         MouseMove += (_, e) =>
         {
+            Point pointerWorld = WorldAt(e.GetPosition(this));
+            Point pointerLonLat = ToLonLat(pointerWorld);
+            string coordinateText = $"Lon {pointerLonLat.X:0.000000} · Lat {pointerLonLat.Y:0.000000}";
+            if (measurementMode != GisMeasurementMode.None && measurementPoints.Count > 0)
+            {
+                measurementPoints.Add(pointerWorld);
+                MeasurementChanged?.Invoke(MeasurementText());
+                measurementPoints.RemoveAt(measurementPoints.Count - 1);
+            }
+            ReadoutChanged?.Invoke(measurementMode == GisMeasurementMode.None
+                ? coordinateText : coordinateText + "   ·   " + MeasurementText());
             if (identifyPressed) return;
             if (!dragging) return;
             Point p = e.GetPosition(this);
@@ -409,9 +529,18 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
                 e.Handled = true;
                 return;
             }
-            dragging = false; ReleaseMouseCapture();
+            dragging = false; ReleaseMouseCapture(); InvalidateVisual();
         };
-        MouseLeave += (_, _) => { if (!dragging) Cursor = IdentifyMode ? Cursors.Cross : Cursors.Arrow; };
+        MouseLeave += (_, _) => { if (!dragging) Cursor = IdentifyMode || measurementMode != GisMeasurementMode.None ? Cursors.Cross : Cursors.Arrow; };
+        MouseRightButtonDown += (_, e) =>
+        {
+            if (measurementMode == GisMeasurementMode.None) return;
+            measurementPoints.Clear();
+            InvalidateVisual();
+            MeasurementChanged?.Invoke(MeasurementText());
+            ReadoutChanged?.Invoke("Medida limpa · clique no mapa para começar");
+            e.Handled = true;
+        };
     }
 
     private static HttpClient CreateHttpClient()
@@ -422,7 +551,8 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
     }
 
     internal void SetLayers(IReadOnlyList<GisLayer> value, IReadOnlyList<GisRasterLayer> rasterLayers, IReadOnlyList<string> orderedPaths)
-    { layers = value; rasters = rasterLayers; layerOrder = orderedPaths; geometryCache.Clear(); geometryPending.Clear(); InvalidateVisual(); }
+    { layers = value; rasters = rasterLayers; layerOrder = orderedPaths; ClearGeometryCache(); symbolCache.Clear();geometryPending.Clear(); while(completedGeometry.TryDequeue(out _)){} InvalidateVisual(); }
+    internal void ClearSymbolCache()=>symbolCache.Clear();
     internal void SetLayers(IReadOnlyList<GisLayer> value, IReadOnlyList<GisRasterLayer> rasterLayers)
         => SetLayers(value, rasterLayers, value.Select(layer => layer.Path).Concat(rasterLayers.Select(layer => layer.Path)).ToArray());
 
@@ -432,6 +562,125 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
         return new Point(center.X + (screen.X - ActualWidth / 2) / scale,
             center.Y - (screen.Y - ActualHeight / 2) / scale);
     }
+
+    internal static Point ToLonLat(Point world)
+    {
+        double longitude = world.X / EarthRadius * 180 / Math.PI;
+        double latitude = (2 * Math.Atan(Math.Exp(world.Y / EarthRadius)) - Math.PI / 2) * 180 / Math.PI;
+        return new Point(longitude, latitude);
+    }
+
+    internal void ToggleMeasurement(GisMeasurementMode mode)
+    {
+        measurementMode = measurementMode == mode ? GisMeasurementMode.None : mode;
+        identifyMode = false;
+        measurementPoints.Clear();
+        Cursor = measurementMode == GisMeasurementMode.None ? Cursors.SizeAll : Cursors.Cross;
+        InvalidateVisual();
+        string instruction = measurementMode switch
+        {
+            GisMeasurementMode.Distance => "Distância · clique para adicionar pontos; botão direito limpa",
+            GisMeasurementMode.Area => "Área · clique para desenhar o polígono; botão direito limpa",
+            _ => "",
+        };
+        MeasurementChanged?.Invoke(instruction);
+        ReadoutChanged?.Invoke(instruction);
+    }
+
+    internal GisLayerFeatureHit[] HitTest(Point screenPoint)
+    {
+        if (ActualWidth <= 0 || ActualHeight <= 0) return [];
+        double tolerance = 9 / PixelScale(zoom);
+        Point worldPoint = WorldAt(screenPoint);
+        var search = new Rect(worldPoint.X - tolerance, worldPoint.Y - tolerance, tolerance * 2, tolerance * 2);
+        var hits = new List<GisLayerFeatureHit>();
+        foreach (string path in layerOrder)
+        {
+            var layer = layers.FirstOrDefault(item => item.Visible && string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase));
+            if (layer == null) continue;
+            foreach (int index in layer.Query(search))
+                if (FeatureContains(layer.Features[index], worldPoint, tolerance))
+                    hits.Add(new GisLayerFeatureHit(layer, layer.Features[index]));
+            if (hits.Count >= 5) break;
+        }
+        return hits.ToArray();
+    }
+
+    private static bool FeatureContains(GisFeature feature, Point point, double tolerance)
+    {
+        if (feature.Type is 1 or 8)
+            return feature.Parts.SelectMany(part => part).Any(vertex => (vertex - point).Length <= tolerance);
+        bool inside = false;
+        foreach (var part in feature.Parts)
+        {
+            for (int i = 1; i < part.Length; i++)
+                if (DistanceToSegment(point, part[i - 1], part[i]) <= tolerance) return true;
+            if (feature.Type == 5 && part.Length >= 3 && PointInRing(point, part)) inside = !inside;
+        }
+        return inside;
+    }
+
+    private static double DistanceToSegment(Point point, Point a, Point b)
+    {
+        double dx = b.X - a.X, dy = b.Y - a.Y;
+        double length2 = dx * dx + dy * dy;
+        if (length2 <= 1e-18) return (point - a).Length;
+        double t = Math.Clamp(((point.X - a.X) * dx + (point.Y - a.Y) * dy) / length2, 0, 1);
+        return (point - new Point(a.X + t * dx, a.Y + t * dy)).Length;
+    }
+
+    private static bool PointInRing(Point point, Point[] ring)
+    {
+        bool inside = false;
+        for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++)
+        {
+            Point a = ring[i], b = ring[j];
+            if ((a.Y > point.Y) != (b.Y > point.Y)
+                && point.X < (b.X - a.X) * (point.Y - a.Y) / (b.Y - a.Y) + a.X) inside = !inside;
+        }
+        return inside;
+    }
+
+    private string MeasurementText()
+    {
+        if (measurementMode == GisMeasurementMode.Distance)
+        {
+            if (measurementPoints.Count < 2) return "Distância: adicione mais um ponto";
+            double meters = 0;
+            for (int i = 1; i < measurementPoints.Count; i++) meters += Haversine(ToLonLat(measurementPoints[i - 1]), ToLonLat(measurementPoints[i]));
+            return $"Distância: {FormatLength(meters)}";
+        }
+        if (measurementMode == GisMeasurementMode.Area)
+        {
+            if (measurementPoints.Count < 3) return "Área: adicione pelo menos 3 pontos";
+            double area = SphericalArea(measurementPoints.Select(ToLonLat).ToArray());
+            return $"Área: {FormatArea(area)}";
+        }
+        return "";
+    }
+
+    private static double Haversine(Point a, Point b)
+    {
+        double lat1 = a.Y * Math.PI / 180, lat2 = b.Y * Math.PI / 180;
+        double dLat = lat2 - lat1, dLon = (b.X - a.X) * Math.PI / 180;
+        double h = Math.Pow(Math.Sin(dLat / 2), 2) + Math.Cos(lat1) * Math.Cos(lat2) * Math.Pow(Math.Sin(dLon / 2), 2);
+        return 2 * EarthRadius * Math.Asin(Math.Min(1, Math.Sqrt(h)));
+    }
+
+    private static double SphericalArea(Point[] points)
+    {
+        double sum = 0;
+        for (int i = 0; i < points.Length; i++)
+        {
+            Point a = points[i], b = points[(i + 1) % points.Length];
+            double deltaLon = (b.X - a.X) * Math.PI / 180;
+            sum += deltaLon * (2 + Math.Sin(a.Y * Math.PI / 180) + Math.Sin(b.Y * Math.PI / 180));
+        }
+        return Math.Abs(sum * EarthRadius * EarthRadius / 2);
+    }
+
+    private static string FormatLength(double meters) => meters >= 1000 ? $"{meters / 1000:0.###} km" : $"{meters:0.##} m";
+    private static string FormatArea(double squareMeters) => squareMeters >= 1_000_000 ? $"{squareMeters / 1_000_000:0.###} km²" : $"{squareMeters:0.##} m²";
 
     internal void Fit(IReadOnlyList<Rect> visible)
     {
@@ -470,16 +719,24 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
             else
                 DrawLayers(dc, path);
         }
-        int lod = (int)Math.Round(zoom * 2);
-        var visibleGeometries = new HashSet<GeometryKey>();
-        foreach (string path in layerOrder)
+        DrawMeasurement(dc);
+    }
+
+    private void DrawMeasurement(DrawingContext dc)
+    {
+        if (measurementPoints.Count == 0) return;
+        double scale = PixelScale(zoom);
+        var geometry = new StreamGeometry();
+        using (var context = geometry.Open())
         {
-            var layer = layers.FirstOrDefault(item => string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase));
-            if (layer == null || !layer.Visible) continue;
-            foreach (int featureIndex in layer.Query(new Rect(center.X - ActualWidth / (2 * PixelScale(zoom)), center.Y - ActualHeight / (2 * PixelScale(zoom)), ActualWidth / PixelScale(zoom), ActualHeight / PixelScale(zoom))))
-                if (layer.Features[featureIndex].Type is not (1 or 8)) visibleGeometries.Add(new GeometryKey(layer, featureIndex, lod));
+            context.BeginFigure(Screen(measurementPoints[0], scale), false, measurementMode == GisMeasurementMode.Area && measurementPoints.Count >= 3);
+            if (measurementPoints.Count > 1) context.PolyLineTo(measurementPoints.Skip(1).Select(point => Screen(point, scale)).ToArray(), true, false);
         }
-        foreach (var key in geometryCache.Keys.Where(key => key.Lod != lod || !visibleGeometries.Contains(key)).ToArray()) geometryCache.Remove(key);
+        geometry.Freeze();
+        var pen = new Pen(new SolidColorBrush(Color.FromRgb(220, 86, 42)), 2.5) { DashStyle = DashStyles.Dash };
+        dc.DrawGeometry(measurementMode == GisMeasurementMode.Area && measurementPoints.Count >= 3
+            ? new SolidColorBrush(Color.FromArgb(40, 220, 86, 42)) : null, pen, geometry);
+        foreach (Point point in measurementPoints) dc.DrawEllipse(Brushes.White, pen, Screen(point, scale), 4.5, 4.5);
     }
 
     private void DrawRasters(DrawingContext dc, string path)
@@ -518,18 +775,18 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
         for (int y = y0; y <= y1; y++)
         {
             if (x < 0 || x >= count) continue;
-            var key = (z, x, y);
+            var key = (BasemapSource.Id,z,x,y);
             var rect = new Rect((x * 256 - centerX) * ratio + ActualWidth / 2, (y * 256 - centerY) * ratio + ActualHeight / 2, tileSize, tileSize);
-            if (tiles.TryGetValue(key, out var bitmap)) dc.DrawImage(bitmap, rect);
+            if (tiles.TryGetValue(key, out var bitmap)) { TouchTile(key);dc.DrawImage(bitmap, rect); }
             else if ((!retryAfter.TryGetValue(key, out var retry) || retry <= DateTimeOffset.UtcNow) && pending.Add(key)) _ = LoadTile(key, cancellation.Token);
         }
     }
 
-    private async Task LoadTile((int Z, int X, int Y) key, CancellationToken token)
+    private async Task LoadTile((string Source,int Z, int X, int Y) key, CancellationToken token)
     {
         try
         {
-            string file = Path.Combine(TileCache, BasemapSource.Id, key.Z.ToString(CultureInfo.InvariantCulture), key.X.ToString(CultureInfo.InvariantCulture), key.Y.ToString(CultureInfo.InvariantCulture) + ".png");
+            string file = Path.Combine(TileCache, key.Source, key.Z.ToString(CultureInfo.InvariantCulture), key.X.ToString(CultureInfo.InvariantCulture), key.Y.ToString(CultureInfo.InvariantCulture) + ".png");
             string metaFile = file + ".json";
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             TileMetadata? metadata = null;
@@ -546,7 +803,7 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
                 await Requests.WaitAsync(token);
                 try
                 {
-                    string tileUrl = BasemapSource.TileUrl!.Replace("{z}", key.Z.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                    string tileUrl = GisBasemapSource.FromId(key.Source).TileUrl!.Replace("{z}", key.Z.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
                         .Replace("{x}", key.X.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
                         .Replace("{y}", key.Y.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
                     using var request = new HttpRequestMessage(HttpMethod.Get, tileUrl);
@@ -589,14 +846,14 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
         }
     }
 
-    private Task SetTileRetry((int Z, int X, int Y) key) => disposed ? Task.CompletedTask
+    private Task SetTileRetry((string Source,int Z, int X, int Y) key) => disposed ? Task.CompletedTask
         : Dispatcher.InvokeAsync(() => retryAfter[key] = DateTimeOffset.UtcNow.AddSeconds(45)).Task;
 
     private static DateTimeOffset TileExpiry(HttpResponseMessage response) => response.Headers.CacheControl?.MaxAge is TimeSpan maxAge
         ? DateTimeOffset.UtcNow + maxAge
         : response.Content.Headers.Expires ?? DateTimeOffset.UtcNow.AddDays(7);
 
-    private async Task DisplayTile((int Z, int X, int Y) key, byte[] bytes, CancellationToken token)
+    private async Task DisplayTile((string Source,int Z, int X, int Y) key, byte[] bytes, CancellationToken token)
     {
         await Dispatcher.InvokeAsync(() =>
         {
@@ -606,10 +863,28 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
                 var bitmap = new BitmapImage();
                 using var stream = new MemoryStream(bytes);
                 bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.StreamSource = stream; bitmap.EndInit(); bitmap.Freeze();
-                tiles[key] = bitmap;
+                StoreTile(key,bitmap);
             }
             catch (NotSupportedException) { }
         });
+    }
+
+    private void TouchTile((string Source,int Z,int X,int Y) key)
+    {
+        if(!tileLruNodes.TryGetValue(key,out var node))return;
+        tileLru.Remove(node);tileLru.AddLast(node);
+    }
+
+    private void StoreTile((string Source,int Z,int X,int Y) key,BitmapSource bitmap)
+    {
+        if(tiles.TryGetValue(key,out var previous))tileCacheBytes-=(long)previous.PixelWidth*previous.PixelHeight*4;
+        else tileLruNodes[key]=tileLru.AddLast(key);
+        tiles[key]=bitmap;tileCacheBytes+=(long)bitmap.PixelWidth*bitmap.PixelHeight*4;TouchTile(key);
+        while(tileCacheBytes>TileCacheByteBudget&&tileLru.First is { } first)
+        {
+            var oldest=first.Value;tileLru.RemoveFirst();tileLruNodes.Remove(oldest);
+            if(tiles.Remove(oldest,out var removed))tileCacheBytes-=(long)removed.PixelWidth*removed.PixelHeight*4;
+        }
     }
 
     private void DrawLayers(DrawingContext dc, string path)
@@ -617,13 +892,13 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
         double scale = PixelScale(zoom);
         var viewportWorld=new Rect(center.X-ActualWidth/(2*scale),center.Y-ActualHeight/(2*scale),ActualWidth/scale,ActualHeight/scale);
         int lod=(int)Math.Round(zoom*2);
+        bool coarse=dragging;
         var matrix = new Matrix(scale, 0, 0, -scale, ActualWidth / 2 - center.X * scale, ActualHeight / 2 + center.Y * scale);
         for (int li = 0; li < layers.Count; li++)
         {
             var layer = layers[li]; if (!layer.Visible || !string.Equals(layer.Path, path, StringComparison.OrdinalIgnoreCase)) continue;
             var style = layer.Symbology ?? VectorSymbology.Default(li);
-            var symbols = new Dictionary<(string Key, bool Line), (VectorSymbology Style, Brush? Fill, Pen? Pen)?>();
-            (VectorSymbology Style, Brush? Fill, Pen? Pen)? Symbol(GisFeature feature)
+            SymbolResources? Symbol(GisFeature feature)
             {
                 string key = "";
                 bool missing = false;
@@ -636,11 +911,19 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
                     }
                     else missing = true;
                 }
-                var cacheKey = (missing ? "\0other" : key, feature.Type == 3);
-                if (symbols.TryGetValue(cacheKey, out var cached)) return cached;
+                string categoryKey=missing ? "\0other" : key;
+                var cacheKey = new SymbolKey(style,categoryKey,feature.Type==3,(int)Math.Round(zoom*2));
+                if(symbolCache.TryGetValue(cacheKey,out var cached))return cached;
                 var resolved = style.CategoryField.Length == 0 ? style : style.ResolveCategory(missing ? null : key, feature.Type == 3);
-                (VectorSymbology Style, Brush? Fill, Pen? Pen)? symbol = resolved == null ? null : (resolved, resolved.Fill(scale), resolved.Pen(scale));
-                symbols[cacheKey] = symbol;
+                Brush? pointFill=null;
+                if(resolved?.FillEnabled==true)
+                {
+                    var brush=new SolidColorBrush((Color)ColorConverter.ConvertFromString(resolved.FillColor)){Opacity=resolved.FillOpacity};
+                    if(brush.CanFreeze)brush.Freeze();pointFill=brush;
+                }
+                SymbolResources? symbol=resolved==null?null:new SymbolResources(resolved,resolved.Fill(scale),resolved.Pen(scale),pointFill,resolved.Pen(1));
+                if(symbolCache.Count>=8192)symbolCache.Clear();
+                symbolCache[cacheKey]=symbol;
                 return symbol;
             }
             var visibleFeatures=layer.Query(viewportWorld);
@@ -648,9 +931,9 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
             {
                 var feature=layer.Features[featureIndex];if(feature.Type is not (1 or 8))continue;
                 var item = Symbol(feature); if (item == null) continue;
-                var pointStyle = item.Value.Style;
-                var pointFill = pointStyle.FillEnabled ? new SolidColorBrush((Color)ColorConverter.ConvertFromString(pointStyle.FillColor)) { Opacity = pointStyle.FillOpacity } : null;
-                var pointPen = pointStyle.Pen(1);
+                var pointStyle = item.Style;
+                var pointFill = item.PointFill;
+                var pointPen = item.PointPen;
                 if (feature.Round > 0 && pointStyle.SamplingColors && pointStyle.FillEnabled)
                     pointFill = (SolidColorBrush)SamplingPointBrush(feature.Round);
                 foreach (var point in feature.Parts.SelectMany(part => part))
@@ -665,14 +948,16 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
             {
                 var feature = layer.Features[fi];
                 if (feature.Type is 1 or 8) continue;
-                var key=new GeometryKey(layer,fi,lod);
+                var key=new GeometryKey(layer,fi,lod,coarse);
                 var item = Symbol(feature); if (item == null) continue;
-                if(!geometryCache.TryGetValue(key,out var geometry))
+                Geometry? geometry=GetGeometry(key);
+                if(geometry==null)
                 {
-                    if(geometryPending.Count<48&&geometryPending.Add(key))_ = BuildGeometryAsync(key,feature,1.25/scale,cancellation.Token);
-                    continue;
+                    if(geometryPending.Count<48&&geometryPending.Add(key))_ = BuildGeometryAsync(key,feature,(coarse?2.5:1.25)/scale,cancellation.Token);
+                    geometry=GetNearestGeometry(key);
+                    if(geometry==null)continue;
                 }
-                dc.DrawGeometry(feature.Type == 5 ? item.Value.Fill : null, item.Value.Pen, geometry);
+                dc.DrawGeometry(feature.Type == 5 ? item.Fill : null, item.Pen, geometry);
             }
             dc.Pop();
         }
@@ -687,34 +972,105 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
         _ => Brushes.RoyalBlue,
     };
 
+    private Geometry? GetGeometry(GeometryKey key)
+    {
+        if(!geometryCache.TryGetValue(key,out var geometry))return null;
+        TouchGeometry(key);return geometry;
+    }
+
+    private Geometry? GetNearestGeometry(GeometryKey key)
+    {
+        var sameLevel=key with{Coarse=!key.Coarse};
+        if(geometryCache.TryGetValue(sameLevel,out var sameGeometry)){TouchGeometry(sameLevel);return sameGeometry;}
+        for(int delta=1;delta<=4;delta++)
+            foreach(bool coarse in new[]{key.Coarse,!key.Coarse})
+            {
+                var candidate=key with{Lod=key.Lod+delta,Coarse=coarse};
+                if(geometryCache.TryGetValue(candidate,out var geometry)){TouchGeometry(candidate);return geometry;}
+                candidate=key with{Lod=key.Lod-delta,Coarse=coarse};
+                if(geometryCache.TryGetValue(candidate,out geometry)){TouchGeometry(candidate);return geometry;}
+            }
+        return null;
+    }
+
+    private void TouchGeometry(GeometryKey key)
+    {
+        if(!geometryLruNodes.TryGetValue(key,out var node))return;
+        geometryLru.Remove(node);geometryLru.AddLast(node);
+    }
+
+    private void StoreGeometry(GeometryKey key,StreamGeometry geometry,int vertices)
+    {
+        if(geometryCache.Remove(key)&&geometryVertices.Remove(key,out int oldVertices))geometryCacheVertices-=oldVertices;
+        if(geometryLruNodes.Remove(key,out var oldNode))geometryLru.Remove(oldNode);
+        geometryCache[key]=geometry;geometryVertices[key]=vertices;geometryCacheVertices+=vertices;
+        geometryLruNodes[key]=geometryLru.AddLast(key);
+        while(geometryCacheVertices>GeometryCacheVertexBudget&&geometryLru.First is { } first&&geometryCache.Count>1)
+        {
+            GeometryKey oldest=first.Value;geometryLru.RemoveFirst();geometryLruNodes.Remove(oldest);
+            geometryCache.Remove(oldest);if(geometryVertices.Remove(oldest,out int removed))geometryCacheVertices-=removed;
+        }
+    }
+
+    private long geometryCacheVertices;
+    private void ClearGeometryCache()
+    { geometryCache.Clear();geometryVertices.Clear();geometryLruNodes.Clear();geometryLru.Clear();geometryCacheVertices=0; }
+
+    private void FlushCompletedGeometries()
+    {
+        bool changed=false;
+        while(completedGeometry.TryDequeue(out var result))
+        {
+            geometryPending.Remove(result.Key);
+            if(!disposed&&layers.Contains(result.Key.Layer))
+            { StoreGeometry(result.Key,result.Geometry,result.Vertices);changed=true; }
+        }
+        geometryFlushTimer.Stop();
+        if(changed)InvalidateVisual();
+    }
+
     private async Task BuildGeometryAsync(GeometryKey key,GisFeature feature,double tolerance,CancellationToken cancellation)
     {
+        bool queued=false;
         try
         {
-            var geometry=await Task.Run(()=>
+            await GeometryWorkers.WaitAsync(cancellation);
+            (StreamGeometry Geometry,int Vertices) result;
+            try
             {
-                cancellation.ThrowIfCancellationRequested();
-                var built=new StreamGeometry{FillRule=FillRule.EvenOdd};
-                using(var context=built.Open())
+                result=await Task.Run(() =>
                 {
-                    foreach(var sourcePart in feature.Parts)
+                    cancellation.ThrowIfCancellationRequested();
+                    var built=new StreamGeometry{FillRule=FillRule.EvenOdd};
+                    int vertexCount=0;
+                    using(var context=built.Open())
                     {
-                        cancellation.ThrowIfCancellationRequested();
-                        var part=Simplify(sourcePart,tolerance,feature.Type==5);
-                        if(part.Length==0)continue;
-                        context.BeginFigure(part[0],feature.Type==5,feature.Type==5);
-                        if(part.Length>1)context.PolyLineTo(part.Skip(1).ToArray(),true,false);
+                        foreach(var sourcePart in feature.Parts)
+                        {
+                            cancellation.ThrowIfCancellationRequested();
+                            var part=Simplify(sourcePart,tolerance,feature.Type==5);
+                            if(part.Length==0)continue;
+                            vertexCount+=part.Length;
+                            context.BeginFigure(part[0],feature.Type==5,feature.Type==5);
+                            if(part.Length>1)context.PolyLineTo(part.Skip(1).ToArray(),true,false);
+                        }
                     }
-                }
-                built.Freeze();return built;
-            },cancellation);
-            if(!disposed)await Dispatcher.InvokeAsync(()=>{if(disposed||cancellation.IsCancellationRequested)return;geometryCache[key]=geometry;geometryPending.Remove(key);InvalidateVisual();});
+                    built.Freeze();return (built,vertexCount);
+                },cancellation);
+            }
+            finally{GeometryWorkers.Release();}
+            if(!disposed)await Dispatcher.InvokeAsync(() =>
+            {
+                if(disposed||cancellation.IsCancellationRequested)return;
+                completedGeometry.Enqueue((key,result.Geometry,result.Vertices));queued=true;
+                if(!geometryFlushTimer.IsEnabled)geometryFlushTimer.Start();
+            });
         }
         catch(OperationCanceledException){}
         catch(InvalidOperationException){}
         finally
         {
-            if(!disposed)await Dispatcher.InvokeAsync(()=>geometryPending.Remove(key));
+            if(!queued&&!disposed)await Dispatcher.InvokeAsync(()=>geometryPending.Remove(key));
         }
     }
 
@@ -772,7 +1128,7 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
     {
         if (disposed) return;
         disposed = true;
-        cancellation.Cancel(); cancellation.Dispose();
+        geometryFlushTimer.Stop();while(completedGeometry.TryDequeue(out _)){};cancellation.Cancel(); cancellation.Dispose();
     }
 
     private sealed class TileMetadata

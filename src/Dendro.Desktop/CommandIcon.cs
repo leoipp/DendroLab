@@ -85,6 +85,8 @@ public enum CommandIconKind
     RasterMosaic,
     CoordinateSystem,
     Clip,
+    MeasureDistance,
+    MeasureArea,
 }
 
 public sealed class CommandIcon : FrameworkElement
@@ -215,6 +217,8 @@ public sealed class CommandIcon : FrameworkElement
         [CommandIconKind.RasterMosaic] = ["M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M14 14 H21 V21 H14 Z", "M10 6 H14 M6 10 V14 M18 10 V14 M10 18 H14"],
         [CommandIconKind.CoordinateSystem] = ["M4 20 H21 M5 20 V3 M5 8 H19 M8 8 V11 M12 8 V5 M16 8 V11", "M8 17 L12 13 16 15 20 10"],
         [CommandIconKind.Clip] = ["M8 12 L17 3 A3 3 0 0 1 21 7 L10 18 A4 4 0 1 1 4 12 L15 2", "M5 7 L18 20 M4 6 A2 2 0 1 0 8 6 A2 2 0 1 0 4 6 M16 18 A2 2 0 1 0 20 18 A2 2 0 1 0 16 18"],
+        [CommandIconKind.MeasureDistance] = ["M3 18 L18 3 M3 18 L3 13 M3 18 H8 M18 3 H13 M18 3 V8", "M7 14 L14 7"],
+        [CommandIconKind.MeasureArea] = ["M4 18 L7 5 18 3 21 15 12 21 Z", "M7 5 L12 21 M18 3 L12 21"],
     };
     private static readonly Dictionary<CommandIconKind, Geometry[]> Shapes = Paths.ToDictionary(
         pair => pair.Key,

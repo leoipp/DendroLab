@@ -325,11 +325,16 @@ public partial class MainWindow : Window
         long version = operationVersion;
         return new Progress<TableProgress>(update =>
         {
-            if (!busy || version != operationVersion || OperationCancellation.IsCancellationRequested) return;
-            Progress.IsIndeterminate = !update.Percent.HasValue;
-            if (update.Percent.HasValue) SetProgress(Math.Clamp(update.Percent.Value, 0, 98));
-            else ProgressPercent.Text = "…";
-            StatusText.Text = update.Message;
+            void Apply()
+            {
+                if (!busy || version != operationVersion || OperationCancellation.IsCancellationRequested) return;
+                Progress.IsIndeterminate = !update.Percent.HasValue;
+                if (update.Percent.HasValue) SetProgress(Math.Clamp(update.Percent.Value, 0, 98));
+                else ProgressPercent.Text = "…";
+                StatusText.Text = update.Message;
+            }
+            if (Dispatcher.CheckAccess()) Apply();
+            else Dispatcher.BeginInvoke(new Action(Apply));
         });
     }
 
@@ -347,7 +352,7 @@ public partial class MainWindow : Window
     {
         DockManager.IsEnabled = !busy || keepToolEnabled;
         foreach (
-            var b in new[] { SaveButton, SaveAsButton, CompactButton, SettingsButton, TaperButton, VolumeButton, GrowthButton, SiteIndexButton, SavedRegressionsButton, GISButton, IdentifyRasterButton }
+            var b in new[] { SaveButton, SaveAsButton, CompactButton, SettingsButton, TaperButton, VolumeButton, GrowthButton, SiteIndexButton, SavedRegressionsButton, GISButton, IdentifyRasterButton, MeasureDistanceButton, MeasureAreaButton }
         )
             b.IsEnabled = Session.IsOpen && !busy;
         ToolContent.IsEnabled = Session.IsOpen && (!busy || keepToolEnabled);
@@ -629,7 +634,30 @@ public partial class MainWindow : Window
             return;
         }
         view.ToggleIdentifyMode();
-        IdentifyRasterButton.Content = view.IdentifyMode ? "Desativar identificador" : "Identificar pixel";
+        UpdateGisMeasurementButtons(view);
+    }
+
+    private void MeasureDistanceClick(object sender, RoutedEventArgs e)
+    {
+        GisView? view = ActiveGisView();
+        if (view == null) { Ui.Alert("Mapa não aberto", "Abra um mapa GIS para medir distâncias.", Ui.MessageTone.Warning); return; }
+        view.ToggleMeasureDistance();
+        UpdateGisMeasurementButtons(view);
+    }
+
+    private void MeasureAreaClick(object sender, RoutedEventArgs e)
+    {
+        GisView? view = ActiveGisView();
+        if (view == null) { Ui.Alert("Mapa não aberto", "Abra um mapa GIS para medir áreas.", Ui.MessageTone.Warning); return; }
+        view.ToggleMeasureArea();
+        UpdateGisMeasurementButtons(view);
+    }
+
+    private void UpdateGisMeasurementButtons(GisView view)
+    {
+        MeasureDistanceButton.Content = view.MeasurementMode == GisMeasurementMode.Distance ? "Parar distância" : "Medir distância";
+        MeasureAreaButton.Content = view.MeasurementMode == GisMeasurementMode.Area ? "Parar área" : "Medir área";
+        IdentifyRasterButton.Content = view.IdentifyMode ? "Parar identificação" : "Identificar feição/pixel";
     }
 
     private void GISButtonMouseEnter(object sender, System.Windows.Input.MouseEventArgs e) => ShowGisSourceMenu();

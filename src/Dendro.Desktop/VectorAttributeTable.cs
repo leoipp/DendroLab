@@ -433,6 +433,62 @@ internal sealed class DbfTable
         return dbf;
     }
 
+    internal static (Field[] Fields, string[] Values) ReadRecord(string path, int recordIndex, int maxFields)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, FileOptions.RandomAccess);
+        Span<byte> header = stackalloc byte[32];
+        stream.ReadExactly(header);
+        int rowCount = BinaryPrimitives.ReadInt32LittleEndian(header[4..8]);
+        int headerLength = BinaryPrimitives.ReadUInt16LittleEndian(header[8..10]);
+        int recordLength = BinaryPrimitives.ReadUInt16LittleEndian(header[10..12]);
+        if (rowCount < 0 || headerLength < 33 || recordLength < 1 || headerLength + (long)rowCount * recordLength > stream.Length)
+            throw new InvalidDataException("Cabeçalho DBF inválido ou truncado.");
+        if (recordIndex < 0 || recordIndex >= rowCount) throw new InvalidDataException("Registro DBF correspondente não encontrado.");
+
+        Encoding enc = Encoding.GetEncoding(1252);
+        string cpg = Path.ChangeExtension(path, ".cpg");
+        if (File.Exists(cpg))
+        {
+            string label = File.ReadAllText(cpg).Trim();
+            try { enc = int.TryParse(label, out int cp) ? Encoding.GetEncoding(cp) : Encoding.GetEncoding(label); } catch { }
+        }
+
+        stream.Position = 32;
+        byte[] descriptors = new byte[headerLength - 32];
+        stream.ReadExactly(descriptors);
+        var fields = new List<Field>();
+        int fieldOffset = 1;
+        for (int offset = 0; offset + 32 <= descriptors.Length && descriptors[offset] != 0x0D; offset += 32)
+        {
+            string name = Encoding.ASCII.GetString(descriptors, offset, 11).TrimEnd('\0', ' ');
+            char type = (char)descriptors[offset + 11];
+            byte width = descriptors[offset + 16], decimals = descriptors[offset + 17];
+            if (string.IsNullOrWhiteSpace(name) || fieldOffset + width > recordLength)
+                throw new InvalidDataException("Campo DBF inválido.");
+            fields.Add(new Field(name, type, width, decimals));
+            fieldOffset += width;
+        }
+        if (fields.Count == 0 || fieldOffset != recordLength)
+            throw new InvalidDataException("Estrutura de campos DBF inconsistente.");
+
+        stream.Position = headerLength + (long)recordIndex * recordLength;
+        byte[] row = new byte[recordLength];
+        stream.ReadExactly(row);
+        int limit = Math.Min(fields.Count, Math.Max(0, maxFields));
+        var selectedFields = fields.Take(limit).ToArray();
+        var values = new string[limit];
+        int valueOffset = 1;
+        for (int column = 0; column < limit; column++)
+        {
+            Field field = fields[column];
+            string value = enc.GetString(row, valueOffset, field.Width).Trim();
+            values[column] = field.Type == 'D' && value.Length == 8 ? DisplayDate(value) : value;
+            valueOffset += field.Width;
+        }
+        return (selectedFields, values);
+    }
+
     internal string ReadValue(byte[] row, int column)
     {
         var f = Fields[column]; int offset = FieldOffset(column);
