@@ -546,7 +546,7 @@ internal sealed class DbfTable
 
     internal void Write(DataTable table)
     {
-        if (table.Rows.Count != Rows.Count || table.Columns.Count < Fields.Count) throw new InvalidDataException("A estrutura da tabela mudou durante a edição.");
+        if (table.Rows.Count != Rows.Count || Fields.Any(field => !table.Columns.Contains(field.Name))) throw new InvalidDataException("A estrutura da tabela mudou durante a edição.");
         int headerLength = 33 + Fields.Count * 32, recordLength = 1 + Fields.Sum(f => f.Width);
         using var stream = new MemoryStream(headerLength + recordLength * Rows.Count + 1);
         byte[] header = original.AsSpan(0, 32).ToArray();
@@ -566,7 +566,7 @@ internal sealed class DbfTable
             for (int c = 0; c < Fields.Count; c++)
             {
                 Field f = Fields[c]; byte[] cell;
-                string value = Convert.ToString(table.Rows[r][c], CultureInfo.CurrentCulture) ?? "";
+                string value = Convert.ToString(table.Rows[r][f.Name], CultureInfo.CurrentCulture) ?? "";
                 bool existed = c < initialFieldCount;
                 string old = existed ? ReadOriginalValue(Rows[r], c) : "";
                 if (existed && value == old) cell = Rows[r].AsSpan(FieldOffsetOriginal(c), originalWidths[c]).ToArray();
