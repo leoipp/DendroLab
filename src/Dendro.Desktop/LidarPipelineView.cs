@@ -11,7 +11,7 @@ internal sealed class LidarPipelineView : DockPanel
     private readonly MainWindow owner;
     private readonly TextBox workBase = Ui.Input(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
     private readonly TextBox inputSubfolder = Ui.Input("NP");
-    private readonly ListBox projects = new() { Height = 130, SelectionMode = SelectionMode.Multiple };
+    private readonly ListBox projects = new() { Height = 130, SelectionMode = SelectionMode.Extended };
     private readonly TextBox buffer = Ui.Input("50"), noiseStep = Ui.Input("100"), isolated = Ui.Input("5"), dtmResolution = Ui.Input("1"), density = Ui.Input("5"), gridResolution = Ui.Input("17");
     private readonly CheckBox cubicEnabled = new() { Content = "Gerar média cúbica por arquivo XYZ" };
     private readonly TextBox cubicCell = Ui.Input("17"), cubicEpsg = Ui.Input("0"), cubicMin = Ui.Input("1"), cubicSuffix = Ui.Input("_CUB");
@@ -47,11 +47,15 @@ internal sealed class LidarPipelineView : DockPanel
         Ui.Field(form, "Pasta-base (cada projeto é uma subpasta)", folderRow);
         Ui.AddHelp(form, "Executa o pipeline LAStools por projeto: catálogo, divisão em tiles, remoção de ruído, classificação do terreno, DTM, redução de densidade, normalização, CHM, DSM e métricas. O caminho dos executáveis é definido em Configurações > Ferramentas LiDAR.");
         var refresh = Ui.Button("Atualizar projetos", RefreshProjects, Ui.ActionEmphasis.Secondary, size: Ui.ActionSize.Small);
+        var selectSelected = Ui.Button("Marcar selecionados", () => SetSelectedProjects(true), Ui.ActionEmphasis.Secondary, size: Ui.ActionSize.Small);
+        var deselectSelected = Ui.Button("Desmarcar selecionados", () => SetSelectedProjects(false), Ui.ActionEmphasis.Secondary, size: Ui.ActionSize.Small);
         var selectAll = Ui.Button("Marcar todos", () => SetAllProjects(true), Ui.ActionEmphasis.Secondary, size: Ui.ActionSize.Small);
         var deselectAll = Ui.Button("Desmarcar todos", () => SetAllProjects(false), Ui.ActionEmphasis.Secondary, size: Ui.ActionSize.Small);
         var projectActions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 4) };
-        projectActions.Children.Add(refresh); projectActions.Children.Add(selectAll); projectActions.Children.Add(deselectAll); form.Children.Add(projectActions);
+        projectActions.Children.Add(refresh); projectActions.Children.Add(selectSelected); projectActions.Children.Add(deselectSelected);
+        projectActions.Children.Add(selectAll); projectActions.Children.Add(deselectAll); form.Children.Add(projectActions);
         Ui.Field(form, "Projetos (marque um ou mais)", projects);
+        Ui.AddHelp(form, "Selecione linhas com Ctrl ou Shift e use Marcar selecionados ou Desmarcar selecionados. As caixas individuais e as ações para todos continuam disponíveis.");
         Ui.Field(form, "Subpasta de arquivos LAS/LAZ originais dentro de cada projeto", inputSubfolder);
 
         Ui.Section(form, "Parâmetros do pipeline");
@@ -134,6 +138,11 @@ internal sealed class LidarPipelineView : DockPanel
     private void SetAllProjects(bool selected)
     {
         foreach (CheckBox item in projects.Items.OfType<CheckBox>()) item.IsChecked = selected;
+    }
+
+    private void SetSelectedProjects(bool selected)
+    {
+        foreach (CheckBox item in projects.SelectedItems.OfType<CheckBox>()) item.IsChecked = selected;
     }
 
     private async Task RunPipelineAsync()
