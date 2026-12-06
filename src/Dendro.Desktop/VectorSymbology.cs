@@ -6,12 +6,14 @@ using System.Windows.Media;
 namespace Dendro.Desktop;
 
 internal sealed record VectorCategory(string Value, string Color, bool Visible = true);
+internal sealed record VectorRange(double Minimum, double Maximum, string Label, string Color, bool Visible = true, bool IncludeMaximum = false);
 
 internal sealed record VectorSymbology(string FillColor = "#DC3946", string LineColor = "#DC3946",
     double FillOpacity = 0.18, double LineWidth = 1.2, string Pattern = "Sólido",
     string LineStyle = "Contínuo", double PointSize = 8, double HatchSpacing = 8, bool SamplingColors = true,
     bool FillEnabled = true, bool LineEnabled = true, double LineOpacity = 1,
-    string CategoryField = "", List<VectorCategory>? Categories = null, bool ShowOtherValues = true)
+    string CategoryField = "", List<VectorCategory>? Categories = null, bool ShowOtherValues = true,
+    string ClassificationMode = "Únicos", List<VectorRange>? Ranges = null)
 {
     internal static VectorSymbology Default(int index)
     {
@@ -42,6 +44,25 @@ internal sealed record VectorSymbology(string FillColor = "#DC3946", string Line
             if (Categories.Count > 500 || Categories.Select(c => c.Value).Distinct(StringComparer.Ordinal).Count() != Categories.Count)
                 throw new InvalidOperationException("A classificação deve ter até 500 valores distintos.");
             foreach (var category in Categories) _ = ColorConverter.ConvertFromString(category.Color);
+        }
+        if (ClassificationMode is not ("Únicos" or "Faixas"))
+            throw new InvalidOperationException("O tipo de classificação da simbologia é inválido.");
+        if (ClassificationMode == "Faixas" && Ranges is null)
+            throw new InvalidOperationException("A simbologia por faixas precisa de limites e cores salvos.");
+        if (Ranges != null)
+        {
+            if (Ranges.Count > 20 || ClassificationMode == "Faixas" && Ranges.Count == 0)
+                throw new InvalidOperationException("A classificação por faixas deve ter entre 1 e 20 intervalos.");
+            for (int index = 0; index < Ranges.Count; index++)
+            {
+                var range = Ranges[index];
+                if (!double.IsFinite(range.Minimum) || !double.IsFinite(range.Maximum) || range.Minimum > range.Maximum
+                    || range.IncludeMaximum != (index == Ranges.Count - 1))
+                    throw new InvalidOperationException("Os limites das faixas estão inválidos.");
+                if (index > 0 && Ranges[index - 1].Maximum != range.Minimum)
+                    throw new InvalidOperationException("As faixas precisam ser contíguas e estar em ordem crescente.");
+                _ = ColorConverter.ConvertFromString(range.Color);
+            }
         }
         if (!double.IsFinite(LineOpacity) || LineOpacity is < 0 or > 1)
             throw new InvalidOperationException("Transparência do contorno inválida.");
@@ -94,6 +115,18 @@ internal sealed record VectorSymbology(string FillColor = "#DC3946", string Line
     internal VectorSymbology? ResolveCategory(string? key, bool lineGeometry = false)
     {
         if (CategoryField.Length == 0) return this;
+        if (ClassificationMode == "Faixas")
+        {
+            if (!double.TryParse(key, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double value)
+                && !double.TryParse(key, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out value))
+                return ShowOtherValues ? this with { SamplingColors = false } : null;
+            var range = Ranges?.FirstOrDefault(item => value >= item.Minimum
+                && (value < item.Maximum || item.IncludeMaximum && value <= item.Maximum));
+            if (range == null) return ShowOtherValues ? this with { SamplingColors = false } : null;
+            if (!range.Visible) return null;
+            return this with { FillColor = range.Color, FillOpacity = 1,
+                LineColor = lineGeometry ? range.Color : LineColor, LineOpacity = lineGeometry ? 1 : LineOpacity, SamplingColors = false };
+        }
         var category = Categories?.FirstOrDefault(c => string.Equals(c.Value, key, StringComparison.Ordinal));
         if (category == null) return ShowOtherValues ? this with { SamplingColors = false } : null;
         if (!category.Visible) return null;
