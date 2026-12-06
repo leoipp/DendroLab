@@ -1,4 +1,4 @@
-name: DendroLab 1.6.33
+name: DendroLab 1.6.34
 
 'on':
   workflow_dispatch:
@@ -14,7 +14,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      APP_VERSION: '1.6.33'
+      APP_VERSION: '1.6.34'
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_NOLOGO: 'true'
     steps:
@@ -52,10 +52,11 @@ jobs:
         id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: DendroLab-Windows-v${{ env.APP_VERSION }}-TESTE
+          name: DendroLab-Windows-v${{ env.APP_VERSION }}
           path: |
             dist/${{ env.APP_VERSION }}/**/*-Setup.exe
             dist/${{ env.APP_VERSION }}/**/*.zip
+            dist/${{ env.APP_VERSION }}/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
       - name: Confirm upload

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Buffers.Binary;
 using System.Text.Json.Nodes;
 using Dendro.Core.Tabular;
 
@@ -6,7 +7,7 @@ namespace Dendro.Desktop;
 
 public partial class MainWindow
 {
-    private static readonly string[] ShapefileSidecars = [".shx", ".dbf", ".prj", ".cpg", ".qix", ".sbn", ".sbx", ".shp.xml"];
+    private static readonly string[] ShapefileSidecars = [".shx", ".dbf", ".prj", ".cpg", ".qix", ".sbn", ".sbx", ".fbn", ".fbx", ".ain", ".aih", ".ixs", ".mxs", ".shp.xml"];
     private static readonly string[] RasterSidecars = [".tfw", ".tifw", ".wld", ".prj", ".aux.xml", ".ovr", ".pgw"];
 
     private Task CopyFilesToProject()
@@ -54,10 +55,7 @@ public partial class MainWindow
     {
         string source = Path.GetFullPath(Session.Resolve(contentPath));
         if (!File.Exists(source)) throw new FileNotFoundException("O shapefile do projeto não foi encontrado.", source);
-        string? sourceDbf = Path.ChangeExtension(source, ".dbf");
-        string? sourceShx = Path.ChangeExtension(source, ".shx");
-        if (!File.Exists(sourceDbf) || !File.Exists(sourceShx))
-            throw new InvalidDataException("O shapefile precisa dos arquivos .dbf e .shx para ser exportado.");
+        ValidateShapefileBundle(source);
 
         var picker = new Microsoft.Win32.SaveFileDialog
         {
@@ -67,45 +65,151 @@ public partial class MainWindow
             DefaultExt = ".shp",
             AddExtension = true,
             CheckPathExists = true,
-            OverwritePrompt = true,
+            OverwritePrompt = false,
         };
         if (picker.ShowDialog(this) != true) return;
-        string destination = Path.GetFullPath(picker.FileName);
+        string destination = Path.ChangeExtension(Path.GetFullPath(picker.FileName), ".shp");
         if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Escolha uma pasta ou um nome diferente do shapefile que está no projeto.");
 
-        string outputStem = Path.Combine(Path.GetDirectoryName(destination)!, Path.GetFileNameWithoutExtension(destination));
-        var copies = new List<(string Source, string Destination)> { (source, destination) };
-        foreach (string extension in ShapefileSidecars)
-        {
-            string sidecarSource = extension == ".shp.xml" ? source + ".xml" : Path.ChangeExtension(source, extension);
-            if (!File.Exists(sidecarSource)) continue;
-            string sidecarDestination = extension == ".shp.xml" ? destination + ".xml" : outputStem + extension;
-            copies.Add((sidecarSource, sidecarDestination));
-        }
-
-        if (!File.Exists(destination) && copies.Skip(1).Any(copy => File.Exists(copy.Destination))
-            && !Ui.Confirm("Sobrescrever arquivos auxiliares?", "Já existem arquivos auxiliares com esse nome na pasta escolhida. Deseja substituí-los?", "Sobrescrever", destructive: true))
+        if (ShapefileBundlePaths(destination).Any(File.Exists)
+            && !Ui.Confirm("Substituir shapefile?", "Já existe um conjunto de arquivos com esse nome. O shapefile e os arquivos auxiliares existentes serão substituídos ou removidos para evitar índices antigos. Deseja continuar?", "Substituir", destructive: true))
             return;
 
-        string staging = Path.Combine(Path.GetDirectoryName(destination)!, ".dendrolab-export-" + Guid.NewGuid().ToString("N"));
+        StartTableOperation("Exportando e conferindo shapefile…");
+        await Task.Run(() => ExportShapefileBundle(source, destination));
+        Log($"Shapefile exportado e conferido: {destination}");
+    }
+
+    private static string[] ShapefileBundlePaths(string shapefile)
+    {
+        string full = Path.GetFullPath(shapefile);
+        return new[] { full }.Concat(ShapefileSidecars.Select(extension => extension == ".shp.xml"
+            ? full + ".xml" : Path.ChangeExtension(full, extension))).ToArray();
+    }
+
+    private static void ExportShapefileBundle(string source, string destination)
+    {
+        source = Path.ChangeExtension(Path.GetFullPath(source), ".shp");
+        destination = Path.ChangeExtension(Path.GetFullPath(destination), ".shp");
+        if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("A origem e o destino do shapefile são o mesmo arquivo.");
+        ValidateShapefileBundle(source);
+
+        string destinationFolder = Path.GetDirectoryName(destination)!;
+        Directory.CreateDirectory(destinationFolder);
+        string staging = Path.Combine(destinationFolder, ".dendrolab-export-" + Guid.NewGuid().ToString("N"));
+        string backup = Path.Combine(staging, "backup");
         Directory.CreateDirectory(staging);
+        Directory.CreateDirectory(backup);
+        string[] sourcePaths = ShapefileBundlePaths(source).Where(File.Exists).ToArray();
+        string[] destinationPaths = ShapefileBundlePaths(destination);
+        var installed = new List<string>();
+        var backedUp = new List<(string Original, string Backup)>();
+        bool preserveStagingForRecovery = false;
         try
         {
-            var staged = copies.Select(copy => (copy.Source, Final: copy.Destination,
-                Temporary: Path.Combine(staging, Path.GetFileName(copy.Destination)))).ToArray();
-            StartTableOperation("Exportando shapefile do projeto…");
-            await Task.Run(() =>
+            var staged = sourcePaths.Select(path => (Source: path,
+                Final: path.EndsWith(".shp.xml", StringComparison.OrdinalIgnoreCase)
+                    ? destination + ".xml" : Path.ChangeExtension(destination, Path.GetExtension(path)),
+                Temporary: Path.Combine(staging, Path.GetFileName(path.EndsWith(".shp.xml", StringComparison.OrdinalIgnoreCase)
+                    ? destination + ".xml" : Path.ChangeExtension(destination, Path.GetExtension(path)))))).ToArray();
+            foreach (var copy in staged) File.Copy(copy.Source, copy.Temporary);
+            ValidateShapefileBundle(Path.Combine(staging, Path.GetFileName(destination)));
+
+            foreach (string existing in destinationPaths.Where(File.Exists))
             {
-                foreach (var copy in staged) File.Copy(copy.Source, copy.Temporary);
-                foreach (var copy in staged.OrderBy(copy => string.Equals(copy.Final, destination, StringComparison.OrdinalIgnoreCase) ? 1 : 0))
-                    File.Move(copy.Temporary, copy.Final, overwrite: true);
-            });
-            Log($"Shapefile exportado para o computador: {destination}");
+                string backupPath = Path.Combine(backup, Path.GetFileName(existing));
+                File.Move(existing, backupPath);
+                backedUp.Add((existing, backupPath));
+            }
+            foreach (var copy in staged.OrderBy(copy => string.Equals(copy.Final, destination, StringComparison.OrdinalIgnoreCase) ? 1 : 0))
+            {
+                File.Move(copy.Temporary, copy.Final);
+                installed.Add(copy.Final);
+            }
+            ValidateShapefileBundle(destination);
+        }
+        catch (Exception failure)
+        {
+            var rollbackErrors = new List<Exception>();
+            foreach (string path in installed)
+            {
+                try { if (File.Exists(path)) File.Delete(path); }
+                catch (Exception ex) { rollbackErrors.Add(ex); }
+            }
+            foreach (var item in backedUp.AsEnumerable().Reverse())
+            {
+                try { if (File.Exists(item.Backup)) File.Move(item.Backup, item.Original); }
+                catch (Exception ex) { rollbackErrors.Add(ex); }
+            }
+            if (rollbackErrors.Count > 0)
+            {
+                preserveStagingForRecovery = true;
+                rollbackErrors.Insert(0, failure);
+                throw new IOException($"A exportação falhou e a restauração automática não foi concluída. Os arquivos de recuperação foram mantidos em: {staging}", new AggregateException(rollbackErrors));
+            }
+            throw;
         }
         finally
         {
-            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+            if (!preserveStagingForRecovery && Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        }
+    }
+
+    private static void ValidateShapefileBundle(string shapefile)
+    {
+        string shp = Path.ChangeExtension(shapefile, ".shp");
+        string shx = Path.ChangeExtension(shapefile, ".shx");
+        string dbf = Path.ChangeExtension(shapefile, ".dbf");
+        foreach (string required in new[] { shp, shx, dbf })
+            if (!File.Exists(required)) throw new FileNotFoundException("O conjunto do shapefile precisa conter .shp, .shx e .dbf.", required);
+
+        using var shpStream = new FileStream(shp, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, FileOptions.RandomAccess);
+        using var shxStream = new FileStream(shx, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, FileOptions.RandomAccess);
+        using var dbfStream = new FileStream(dbf, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, FileOptions.RandomAccess);
+        Span<byte> shpHeader = stackalloc byte[100];
+        Span<byte> shxHeader = stackalloc byte[100];
+        Span<byte> dbfHeader = stackalloc byte[32];
+        if (shpStream.Length < 100 || shxStream.Length < 100 || dbfStream.Length < 33)
+            throw new InvalidDataException("Um dos arquivos do shapefile está incompleto.");
+        shpStream.ReadExactly(shpHeader); shxStream.ReadExactly(shxHeader); dbfStream.ReadExactly(dbfHeader);
+        long declaredShpLength = BinaryPrimitives.ReadInt32BigEndian(shpHeader[24..28]) * 2L;
+        long declaredShxLength = BinaryPrimitives.ReadInt32BigEndian(shxHeader[24..28]) * 2L;
+        if (BinaryPrimitives.ReadInt32BigEndian(shpHeader[..4]) != 9994
+            || BinaryPrimitives.ReadInt32BigEndian(shxHeader[..4]) != 9994
+            || declaredShpLength != shpStream.Length || declaredShxLength != shxStream.Length
+            || (shxStream.Length - 100) % 8 != 0
+            || !shpHeader[32..36].SequenceEqual(shxHeader[32..36]))
+            throw new InvalidDataException("Cabeçalhos .shp/.shx inconsistentes ou comprimento declarado inválido.");
+
+        long featureCount = (shxStream.Length - 100) / 8;
+        int dbfRecords = BinaryPrimitives.ReadInt32LittleEndian(dbfHeader[4..8]);
+        int dbfHeaderLength = BinaryPrimitives.ReadUInt16LittleEndian(dbfHeader[8..10]);
+        int dbfRecordLength = BinaryPrimitives.ReadUInt16LittleEndian(dbfHeader[10..12]);
+        if (dbfRecords < 0 || dbfHeaderLength < 33 || dbfRecordLength < 1
+            || dbfHeaderLength + (long)dbfRecords * dbfRecordLength > dbfStream.Length
+            || dbfRecords != featureCount)
+            throw new InvalidDataException($"A contagem de registros não confere: {featureCount:N0} feições no índice .shx e {dbfRecords:N0} registros no .dbf.");
+
+        shxStream.Position = 100;
+        Span<byte> entry = stackalloc byte[8];
+        Span<byte> recordHeader = stackalloc byte[8];
+        long previousEnd = 100;
+        for (long i = 0; i < featureCount; i++)
+        {
+            shxStream.ReadExactly(entry);
+            long offset = BinaryPrimitives.ReadInt32BigEndian(entry[..4]) * 2L;
+            long contentLength = BinaryPrimitives.ReadInt32BigEndian(entry[4..8]) * 2L;
+            if (offset < previousEnd || contentLength < 4 || offset + 8 + contentLength > shpStream.Length)
+                throw new InvalidDataException($"O índice .shx aponta para uma feição inválida na posição {i + 1:N0}.");
+            shpStream.Position = offset;
+            shpStream.ReadExactly(recordHeader);
+            int recordNumber = BinaryPrimitives.ReadInt32BigEndian(recordHeader[..4]);
+            int recordLength = BinaryPrimitives.ReadInt32BigEndian(recordHeader[4..8]);
+            if (recordNumber != i + 1 || recordLength * 2L != contentLength)
+                throw new InvalidDataException($"O registro {i + 1:N0} do .shp não corresponde à entrada do índice .shx.");
+            previousEnd = offset + 8 + contentLength;
         }
     }
 

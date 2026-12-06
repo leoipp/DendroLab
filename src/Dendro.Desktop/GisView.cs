@@ -891,7 +891,9 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
     {
         double scale = PixelScale(zoom);
         var viewportWorld=new Rect(center.X-ActualWidth/(2*scale),center.Y-ActualHeight/(2*scale),ActualWidth/scale,ActualHeight/scale);
-        int lod=(int)Math.Round(zoom*2);
+        // Use discrete zoom bands so each feature keeps one reusable geometry
+        // per useful scale instead of rebuilding for every half-step zoom.
+        int lod=(int)Math.Round(zoom);
         bool coarse=dragging;
         var matrix = new Matrix(scale, 0, 0, -scale, ActualWidth / 2 - center.X * scale, ActualHeight / 2 + center.Y * scale);
         for (int li = 0; li < layers.Count; li++)
@@ -953,7 +955,8 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
                 Geometry? geometry=GetGeometry(key);
                 if(geometry==null)
                 {
-                    if(geometryPending.Count<48&&geometryPending.Add(key))_ = BuildGeometryAsync(key,feature,(coarse?2.5:1.25)/scale,cancellation.Token);
+                    double pixelTolerance=SimplificationTolerancePixels(lod)*(coarse?2:1);
+                    if(geometryPending.Count<48&&geometryPending.Add(key))_ = BuildGeometryAsync(key,feature,pixelTolerance/scale,cancellation.Token);
                     geometry=GetNearestGeometry(key);
                     if(geometry==null)continue;
                 }
@@ -982,7 +985,7 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
     {
         var sameLevel=key with{Coarse=!key.Coarse};
         if(geometryCache.TryGetValue(sameLevel,out var sameGeometry)){TouchGeometry(sameLevel);return sameGeometry;}
-        for(int delta=1;delta<=4;delta++)
+        for(int delta=1;delta<=2;delta++)
             foreach(bool coarse in new[]{key.Coarse,!key.Coarse})
             {
                 var candidate=key with{Lod=key.Lod+delta,Coarse=coarse};
@@ -1118,6 +1121,17 @@ internal sealed class GisMapCanvas : FrameworkElement, IDisposable
     private Point Screen(Point world, double scale) => new((world.X - center.X) * scale + ActualWidth / 2, (center.Y - world.Y) * scale + ActualHeight / 2);
 
     private static double PixelScale(double level) => 256 * Math.Pow(2, level) / WorldWidth;
+    private static double SimplificationTolerancePixels(int level) => level switch
+    {
+        <= 2 => 5.0,
+        <= 4 => 3.5,
+        <= 6 => 2.75,
+        <= 8 => 2.0,
+        <= 10 => 1.5,
+        <= 12 => 1.1,
+        <= 14 => 0.8,
+        _ => 0.55,
+    };
     private static Point ToWorld(Point lonLat)
     {
         double lon = Math.Clamp(lonLat.X, -180, 180), lat = Math.Clamp(lonLat.Y, -85.05112878, 85.05112878) * Math.PI / 180;

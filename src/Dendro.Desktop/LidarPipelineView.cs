@@ -47,9 +47,10 @@ internal sealed class LidarPipelineView : DockPanel
         Ui.Field(form, "Pasta-base (cada projeto é uma subpasta)", folderRow);
         Ui.AddHelp(form, "Executa o pipeline LAStools por projeto: catálogo, divisão em tiles, remoção de ruído, classificação do terreno, DTM, redução de densidade, normalização, CHM, DSM e métricas. O caminho dos executáveis é definido em Configurações > Ferramentas LiDAR.");
         var refresh = Ui.Button("Atualizar projetos", RefreshProjects, Ui.ActionEmphasis.Secondary, size: Ui.ActionSize.Small);
-        var selectAll = Ui.Button("Marcar todos", () => { foreach (CheckBox item in projects.Items) item.IsChecked = true; }, Ui.ActionEmphasis.Secondary, size: Ui.ActionSize.Small);
+        var selectAll = Ui.Button("Marcar todos", () => SetAllProjects(true), Ui.ActionEmphasis.Secondary, size: Ui.ActionSize.Small);
+        var deselectAll = Ui.Button("Desmarcar todos", () => SetAllProjects(false), Ui.ActionEmphasis.Secondary, size: Ui.ActionSize.Small);
         var projectActions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 4) };
-        projectActions.Children.Add(refresh); projectActions.Children.Add(selectAll); form.Children.Add(projectActions);
+        projectActions.Children.Add(refresh); projectActions.Children.Add(selectAll); projectActions.Children.Add(deselectAll); form.Children.Add(projectActions);
         Ui.Field(form, "Projetos (marque um ou mais)", projects);
         Ui.Field(form, "Subpasta de arquivos LAS/LAZ originais dentro de cada projeto", inputSubfolder);
 
@@ -128,6 +129,11 @@ internal sealed class LidarPipelineView : DockPanel
                 projects.Items.Add(new CheckBox { Content = Path.GetFileName(folder), Tag = folder, Margin = new Thickness(4, 2, 4, 2) });
         }
         catch (Exception ex) { owner.Log("Não foi possível listar projetos: " + ex.Message); }
+    }
+
+    private void SetAllProjects(bool selected)
+    {
+        foreach (CheckBox item in projects.Items.OfType<CheckBox>()) item.IsChecked = selected;
     }
 
     private async Task RunPipelineAsync()

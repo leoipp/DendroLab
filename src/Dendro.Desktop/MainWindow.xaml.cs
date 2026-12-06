@@ -3016,16 +3016,32 @@ public partial class MainWindow : Window
         return path;
     }
 
-    private Task ExportSamplingContent(string path)
+    private async Task ExportSamplingContent(string path)
     {
-        var picker = new Microsoft.Win32.SaveFileDialog { Filter = "Shapefile|*.shp", FileName = Path.GetFileName(path), Title = "Exportar amostragem" };
-        if (picker.ShowDialog(this) != true) return Task.CompletedTask;
-        foreach (string extension in new[] { ".shp", ".shx", ".dbf", ".prj", ".cpg", ".csv", ".svg", ".design.json" })
+        string source = Path.ChangeExtension(Path.GetFullPath(Session.Resolve(path)), ".shp");
+        var picker = new Microsoft.Win32.SaveFileDialog
         {
-            string from = Path.ChangeExtension(Session.Resolve(path), extension), to = Path.ChangeExtension(picker.FileName, extension);
-            if (File.Exists(from) && !string.Equals(from, to, StringComparison.OrdinalIgnoreCase)) File.Copy(from, to, true);
+            Filter = "Shapefile|*.shp", FileName = Path.GetFileName(source), Title = "Exportar amostragem",
+            DefaultExt = ".shp", AddExtension = true, CheckPathExists = true, OverwritePrompt = false,
+        };
+        if (picker.ShowDialog(this) != true) return;
+        string destination = Path.ChangeExtension(Path.GetFullPath(picker.FileName), ".shp");
+        if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Escolha um destino diferente do shapefile armazenado no projeto.");
+        var outputFiles = ShapefileBundlePaths(destination).Append(Path.ChangeExtension(destination, ".csv"))
+            .Append(Path.ChangeExtension(destination, ".svg")).Append(Path.ChangeExtension(destination, ".design.json"));
+        if (outputFiles.Any(File.Exists)
+            && !Ui.Confirm("Substituir exportação?", "Já existem arquivos com esse nome. O shapefile antigo será substituído como um conjunto e índices desatualizados serão removidos.", "Substituir", destructive: true))
+            return;
+
+        StartTableOperation("Exportando e conferindo shapefile de amostragem…");
+        await Task.Run(() => ExportShapefileBundle(source, destination));
+        foreach (string extension in new[] { ".csv", ".svg", ".design.json" })
+        {
+            string from = Path.ChangeExtension(source, extension), to = Path.ChangeExtension(destination, extension);
+            if (File.Exists(from)) await Task.Run(() => File.Copy(from, to, true));
         }
-        return Task.CompletedTask;
+        Log($"Shapefile de amostragem exportado e conferido: {destination}");
     }
 
     private async Task OpenGISForLayer(string path)
