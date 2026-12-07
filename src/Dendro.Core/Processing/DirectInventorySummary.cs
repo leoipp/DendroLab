@@ -264,7 +264,10 @@ public sealed class DirectInventorySummary : IDisposable
                     : DominantTreeMetrics.AreaWeightedMean(all.Select(p => (SiteIndex(p), p.Area / p.Rows)));
                 // A plot is a sample; extrapolated stand totals do not belong to individual plot rows.
                 if (level == "parcela") effective = totalVolume = totalStems = double.NaN;
-                double age = all.Average(p => p.Age);
+                double age = level == "lote"
+                    ? MeanFinite(all.GroupBy(p => p.Stand, StringComparer.Ordinal)
+                        .Select(stand => MeanFinite(stand.Select(plot => plot.Age))))
+                    : all.Average(p => p.Age);
                 if (level == "parcela")
                 {
                     AddRow(id, [group.Name, first.Stand, first.Name, first.Lot, first.Year == 0 ? null : (double)first.Year,
@@ -281,7 +284,8 @@ public sealed class DirectInventorySummary : IDisposable
                         stems > 0 ? rawVolume / stems : double.NaN, .. typedHa, stemsHa,
                         stemsHa > 0 ? volumeHa / stemsHa : double.NaN, dapd, hd, siteIndexValue, effective, totalVolume,
                         .. typedTotals, totalStems, (double)all.Sum(p => p.Invalid),
-                        .. (level == "talhao" ? new object?[] { age, age * 12 } : Array.Empty<object?>()),
+                        .. (level == "talhao" ? new object?[] { age, age * 12 }
+                            : level == "lote" ? new object?[] { age * 12 } : Array.Empty<object?>()),
                         .. (level is "talhao" or "lote" or "projeto" ? new object?[] { absoluteError, samplingError } : Array.Empty<object?>()),
                         all.Select(p => p.Measurement).Where(s => s.Length > 0).Order(StringComparer.Ordinal).LastOrDefault() ?? "",
                         TaperSum(all, false), TaperSum(all, true), TaperDifference(all, false), TaperDifference(all, true), "", first.Context.Id, first.Context.Origin, first.Context.Type]);

@@ -24,7 +24,9 @@ internal sealed class DirectColumnsView : DockPanel
                 bool required=DirectOutputColumns.Required(level,column);
                 var box=new CheckBox {Content=column+(required?" · obrigatória":""),IsEnabled=!required,
                     IsChecked=DirectOutputColumns.Enabled(project["processador"],level,column),Margin=new Thickness(5,9,8,9),
-                    ToolTip=required?"Obrigatória para identificar o resultado ou manter os indicadores necessários à auditoria.":"Incluir esta coluna no resultado deste nível."};
+                    ToolTip=required?"Obrigatória para identificar o resultado ou manter os indicadores necessários à auditoria."
+                        :level=="lote"&&column=="Idade_meses"?"Idade média em meses, calculada pela média das idades dos talhões que compõem o lote."
+                        :"Incluir esta coluna no resultado deste nível."};
                 System.Windows.Automation.AutomationProperties.SetAutomationId(box,"DirectColumn."+level+"."+column);
                 choices[(level,column)]=box;grid.Children.Add(box);
             }

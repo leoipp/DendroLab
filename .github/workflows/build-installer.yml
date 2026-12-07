@@ -1,10 +1,13 @@
-name: DendroLab 1.6.35
+name: DendroLab 1.6.36
 
 'on':
+  push:
+    tags:
+      - 'v1.6.36'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -14,7 +17,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      APP_VERSION: '1.6.35'
+      APP_VERSION: '1.6.36'
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_NOLOGO: 'true'
     steps:
@@ -66,3 +69,16 @@ jobs:
         run: |
           if (-not $env:ARTIFACT_ID) { throw 'Artifact not published' }
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $env:ARTIFACT_URL
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: DendroLab ${{ env.APP_VERSION }}
+          body_path: docs/releases/v1.6.36.md
+          files: |
+            dist/${{ env.APP_VERSION }}/*.zip
+            dist/${{ env.APP_VERSION }}/*-Setup.exe
+            dist/${{ env.APP_VERSION }}/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false

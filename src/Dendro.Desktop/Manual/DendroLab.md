@@ -140,8 +140,8 @@ Marque **Se nenhuma fonte tiver medição válida, usar a curva diretamente** pa
 ### Entradas
 Escolha a tabela base, sua chave, o ID de curva e a data de plantio. No processamento, indique a chave correspondente, a data da medição, o volume observado em m³/ha e as colunas que deseja trazer. O tipo de inventário restringe a busca quando aplicável.
 ### Como calcula
-Mantém as linhas da base e procura a maior data de medição por chave. O ID da base seleciona a curva vigente correspondente. A projeção usa `Y₂ = Y₁ × F(I₂) / F(I₁)`. Curvas com entradas adicionais, como IS, usam o valor fixo salvo no ajuste ou o valor em `fixed_input_references` quando a referência está registrada separadamente. Escolha a referência anual: meio do ano (30/06), final do ano (31/12) ou dia e mês personalizados, até o ano limite.
-Para configurar uma curva existente que usa IS, abra Inventário → Crescimento e produção → edite a curva e preencha **IS de referência para projeção**. Esse valor é fixo para todas as unidades que usam o ID. Para usar média geral ou média em intervalo, cadastre a curva pela janela de registro do ajuste salvo.
+Mantém as linhas da base e procura a maior data de medição por chave. O ID da base seleciona a curva vigente correspondente. A projeção usa `Y₂ = Y₁ × F(I₂, IS) / F(I₁, IS)`. Para curvas com IS, selecione a coluna de índice de sítio da tabela de processamento que também fornece o volume observado; o IS vem da mesma medição vinculada e é usado nas duas avaliações da curva e no cálculo do IMA. Escolha a referência anual: meio do ano (30/06), final do ano (31/12) ou dia e mês personalizados, até o ano limite.
+Quando **Se nenhuma fonte tiver medição válida, usar a curva diretamente** estiver marcado, unidades sem medição usam o IS fixo salvo na curva. Unidades com medição usam o IS mapeado quando essa coluna foi selecionada. Para configurar o modo direto, abra Inventário → Crescimento e produção → edite a curva e preencha **IS de referência para projeção**, ou cadastre a curva pela janela de registro do ajuste salvo para usar média geral ou média em intervalo.
 ### Saídas
 Uma única tabela Ativo biológico reúne a base, os campos vinculados, os volumes por ano e o IMA. Há uma coluna de volume por ano, desde o menor ano de medição encontrado. O ano da medição recebe o volume observado, sem deslocar sua data real; os anos seguintes são projetados na referência anual escolhida. Anos anteriores à medição ficam vazios. O IMA é calculado desde a idade 1 até a referência do ano final, inclusive retroprojetando idades anteriores à medição. Para idade n, V(n) = Y₁ × F(n)/F(I₁) e IMA(n) = V(n)/n; Y₁ e I₁ são sempre os da última medição real. A data da idade n é o aniversário de n anos do plantio. Cada idade tem uma coluna de valor e outra com a data correspondente. O prefixo distingue os campos trazidos dos existentes.
 ### Conferência
@@ -509,7 +509,7 @@ Registre a mudança de parâmetros e reexecute o fluxo apropriado quando precisa
 
 ## Configurações: colunas do resumo direto
 ### Objetivo
-Controla as colunas opcionais por nível: árvore, parcela, talhão, lote e projeto. As caixas obrigatórias ficam protegidas porque sustentam identificação, rastreabilidade ou indicadores necessários à auditoria.
+Controla as colunas opcionais por nível: árvore, parcela, talhão, lote e projeto. No nível de lote, **Idade_meses** pode ser habilitada para incluir a média das idades dos talhões que compõem o lote. As caixas obrigatórias ficam protegidas porque sustentam identificação, rastreabilidade ou indicadores necessários à auditoria.
 ### Como usar
 Abra a aba correspondente e marque os campos desejados ou use Habilitar opcionais e Desabilitar opcionais. Aplique, salve o projeto e habilite os níveis de saída no Processador.
 ### Efeito técnico

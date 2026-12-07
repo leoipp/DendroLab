@@ -118,7 +118,7 @@ internal static class SettingsView
         var cursorSnap = new CursorSnapPreferences.Editor();
         tabs.Items.Add(new TabItem { Header = "Cursor dos gráficos", Content = Ui.Scroll(cursorSnap) });
         var layout = new DockPanel { Background = System.Windows.Media.Brushes.White };
-        var footer = Ui.IconActionFooter(apply);
+        var footer = Ui.ActionFooter(apply);
         DockPanel.SetDock(footer, Dock.Bottom);
         layout.Children.Add(footer);
         layout.Children.Add(tabs);

@@ -14,7 +14,8 @@ public static class DirectOutputColumns
         "Erro_Absoluto_m3_ha", "Erro_Amostral_pct", "Volume_Taper_Total_m3", "Volume_Taper_Comercial_m3", "Dif_Taper_Total_VTCC_m3", "Dif_Taper_Comercial_VCCC_m3",
     };
 
-    public static bool DefaultEnabled(string level, string column) => !NewOptionalColumns.Contains(column);
+    public static bool DefaultEnabled(string level, string column) => !NewOptionalColumns.Contains(column)
+        && !(level == "lote" && column == "Idade_meses");
 
     public static string[] Headers(string level)
     {
@@ -31,6 +32,7 @@ public static class DirectOutputColumns
             .. VolumeTypes.Select(type => type + "_m3_ha"), "Fustes_ha", "VMI_m3_fuste", "DAPd", "Hd", "IS", "Area_efetiva_ha", "Volume_total_m3",
             .. VolumeTypes.Select(type => type + "_total_m3"), "Fustes_totais_estimados", "Fustes_sem_volume",
             .. (level == "talhao" ? new[] { "Idade_anos", "Idade_meses" } : Array.Empty<string>()),
+            .. (level == "lote" ? new[] { "Idade_meses" } : Array.Empty<string>()),
             .. (level is "talhao" or "lote" or "projeto" ? new[] { "Erro_Absoluto_m3_ha", "Erro_Amostral_pct" } : Array.Empty<string>()), "Data_Medicao", "Volume_Taper_Total_m3", "Volume_Taper_Comercial_m3", "Dif_Taper_Total_VTCC_m3", "Dif_Taper_Comercial_VCCC_m3", .. context];
     }
 

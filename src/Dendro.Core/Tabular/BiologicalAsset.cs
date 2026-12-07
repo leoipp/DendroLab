@@ -4,7 +4,8 @@ using Dendro.Core.Mathematics;
 namespace Dendro.Core.Tabular;
 
 public sealed record BiologicalAssetCurve(string Id, string Formula, double[] Coefficients,
-    string AgeUnit = "meses", double AgeFactor = 1, IReadOnlyDictionary<string, double>? FixedInputs = null);
+    string AgeUnit = "meses", double AgeFactor = 1, IReadOnlyDictionary<string, double>? FixedInputs = null,
+    string SiteIndexSymbol = "");
 
 public sealed record BiologicalAssetFallback(TableSource Source, string BaseKey, string ProcessingKey, string MeasurementDate,
     string VolumeColumn, IReadOnlyDictionary<string, string> FieldMap, string InventoryType = "", string Label = "", string CurveIdColumn = "");
@@ -12,11 +13,12 @@ public sealed record BiologicalAssetFallback(TableSource Source, string BaseKey,
 public sealed record BiologicalAssetOptions(string BaseKey, string ProcessingKey, string MeasurementDate, string[] Columns,
     string Prefix = "INV_", string InventoryType = "", bool TrimKeys = true,
     string PlantingDate = "", string CurveId = "", string VolumeColumn = "", int ThroughYear = 0,
-    BiologicalAssetCurve[]? Curves = null, int ProjectionMonth = 6, int ProjectionDay = 1, BiologicalAssetFallback[]? Fallbacks = null, bool UseModelWhenMissing = false);
+    BiologicalAssetCurve[]? Curves = null, int ProjectionMonth = 6, int ProjectionDay = 1, BiologicalAssetFallback[]? Fallbacks = null,
+    bool UseModelWhenMissing = false, string SiteIndexColumn = "");
 
 public sealed record BiologicalAssetResult(long BaseRows, long Linked, long Missing, long Ambiguous, long InvalidDates,
     string Path, long ProjectedRows = 0, long ImaRows = 0, long MissingPlantingDates = 0,
-    long MissingCurves = 0, long InvalidVolumes = 0, long FallbackLinked = 0, long ModelOnly = 0);
+    long MissingCurves = 0, long InvalidVolumes = 0, long FallbackLinked = 0, long ModelOnly = 0, long InvalidSiteIndexes = 0);
 
 /// <summary>Left join by exact key, selecting the newest measurement. Conflicting latest ties never pick an arbitrary observation.</summary>
 public static class BiologicalAsset
@@ -62,13 +64,17 @@ public static class BiologicalAsset
         int baseKey = Array.IndexOf(target.Columns, options.BaseKey);
         int plantingCol = project ? Array.IndexOf(target.Columns, options.PlantingDate) : -1;
         int curveIdCol = project ? Array.IndexOf(target.Columns, options.CurveId) : -1;
+        int siteIndexCol = project && options.SiteIndexColumn.Length > 0 ? Array.IndexOf(source.Columns, options.SiteIndexColumn) : -1;
         int volumeCol = project ? Array.IndexOf(source.Columns, options.VolumeColumn) : -1;
         int type = Array.IndexOf(source.Columns, "Tipo_Inventario");
-        string[] fields = project ? options.Columns.Append(options.VolumeColumn).Distinct(StringComparer.Ordinal).ToArray() : options.Columns;
+        string[] fields = project ? options.Columns.Append(options.VolumeColumn)
+            .Concat(options.SiteIndexColumn.Length > 0 ? [options.SiteIndexColumn] : [])
+            .Distinct(StringComparer.Ordinal).ToArray() : options.Columns;
         int[] fieldIndexes = fields.Select(c => Array.IndexOf(source.Columns, c)).ToArray();
         int volumeField = project ? Array.IndexOf(fields, options.VolumeColumn) : -1;
+        int siteIndexField = project && options.SiteIndexColumn.Length > 0 ? Array.IndexOf(fields, options.SiteIndexColumn) : -1;
         if (key < 0 || dateCol < 0 || baseKey < 0 || fieldIndexes.Any(c => c < 0)
-            || project && (plantingCol < 0 || curveIdCol < 0 || volumeCol < 0))
+            || project && (plantingCol < 0 || curveIdCol < 0 || volumeCol < 0 || options.SiteIndexColumn.Length > 0 && siteIndexCol < 0))
             throw new InvalidDataException("Revise as chaves, datas e colunas selecionadas.");
         if (options.InventoryType.Length > 0 && type < 0)
             throw new InvalidDataException("A tabela processada não contém Tipo_Inventario para aplicar a seleção IFC/IFPC.");
@@ -238,6 +244,7 @@ public static class BiologicalAsset
         string temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, ".ativo-" + Guid.NewGuid().ToString("N") + ".tmp");
         long count = 0, linked = 0, missing = 0, ambiguous = 0, projected = 0, imaRows = 0;
         long missingPlanting = 0, missingCurve = 0, invalidVolume = 0, fallbackLinked = 0, modelOnly = 0;
+        long invalidSiteIndex = 0;
         try
         {
             using (var writer = new CompactBankWriter(temporary))
@@ -266,8 +273,13 @@ public static class BiologicalAsset
                         string curveCode = valid && match!.CurveId.Length > 0 ? match.CurveId : Key(row[curveIdCol]);
                         if (curves.TryGetValue(curveCode, out var summaryCurve))
                         {
-                            double curveIma7 = Evaluate(summaryCurve, 7) / 7;
-                            if (double.IsFinite(curveIma7) && curveIma7 >= 0) result[^1] = curveIma7;
+                            double? siteIndex = valid && siteIndexField >= 0 && summaryCurve.Curve.SiteIndexSymbol.Length > 0
+                                ? ReadSiteIndex(match!.Values[siteIndexField]) : null;
+                            if (summaryCurve.Curve.SiteIndexSymbol.Length == 0 || siteIndexCol < 0 || !valid || siteIndex is not null)
+                            {
+                                double curveIma7 = Evaluate(summaryCurve, 7, siteIndex) / 7;
+                                if (double.IsFinite(curveIma7) && curveIma7 >= 0) result[^1] = curveIma7;
+                            }
                         }
                         if (valid || model) ProjectRow();
                     }
@@ -286,10 +298,17 @@ public static class BiologicalAsset
                         string curveCode = valid && match!.CurveId.Length > 0 ? match.CurveId : Key(row[curveIdCol]);
                         if (!curves.TryGetValue(curveCode, out var curve))
                         { missingCurve++; result[statusIndex] = "ID sem curva vigente"; return; }
+                        double? siteIndex = null;
+                        if (!model && siteIndexField >= 0 && curve.Curve.SiteIndexSymbol.Length > 0)
+                        {
+                            siteIndex = ReadSiteIndex(match!.Values[siteIndexField]);
+                            if (siteIndex is null)
+                            { invalidSiteIndex++; result[statusIndex] = "IS inválido ou não mapeado"; return; }
+                        }
                         double y1 = 1;
                         if (!model && (!TryNumber(match!.Values[volumeField], out y1) || y1 <= 0))
                         { invalidVolume++; result[statusIndex] = "Volume observado inválido"; return; }
-                        double f1 = model ? 1 : Evaluate(curve, AgeYears(planted, match!.Date));
+                        double f1 = model ? 1 : Evaluate(curve, AgeYears(planted, match!.Date), siteIndex);
                         if (!double.IsFinite(f1) || f1 <= 0)
                         { invalidVolume++; result[statusIndex] = "Curva inválida na idade de medição"; return; }
                         if (result[^1] is double curveIma7)
@@ -305,7 +324,7 @@ public static class BiologicalAsset
                         {
                             if (years[index] < observation.Year || years[index] > options.ThroughYear && years[index] != observation.Year) continue;
                             double y = years[index] == observation.Year ? model ? Evaluate(curve, 1) : y1
-                                : y1 * Evaluate(curve, AgeYears(planted, Reference(years[index]).ToOADate())) / f1;
+                                : y1 * Evaluate(curve, AgeYears(planted, Reference(years[index]).ToOADate()), siteIndex) / f1;
                             if (!double.IsFinite(y) || y < 0) continue;
                             result[statusIndex + 1 + index] = y;
                             if (model || years[index] > observation.Year) projected++;
@@ -315,7 +334,7 @@ public static class BiologicalAsset
                         {
                             DateTime anniversary = planting.AddYears(ages[index]);
                             if (anniversary > end) continue;
-                            double ima = y1 * Evaluate(curve, ages[index]) / f1 / ages[index];
+                            double ima = y1 * Evaluate(curve, ages[index], siteIndex) / f1 / ages[index];
                             if (!double.IsFinite(ima) || ima < 0) continue;
                             int column = statusIndex + 1 + years.Length + index * 2;
                             result[column] = ima;
@@ -329,7 +348,7 @@ public static class BiologicalAsset
             }
             File.Move(temporary, output);
             updates.Report(100, $"Ativo biológico: {linked:N0} vinculados; {projected:N0} projeções; {imaRows:N0} valores de IMA.", count, true);
-            return new(count, linked, missing, ambiguous, invalid, output, projected, imaRows, missingPlanting, missingCurve, invalidVolume, fallbackLinked, modelOnly);
+            return new(count, linked, missing, ambiguous, invalid, output, projected, imaRows, missingPlanting, missingCurve, invalidVolume, fallbackLinked, modelOnly, invalidSiteIndex);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
@@ -341,12 +360,19 @@ public static class BiologicalAsset
             && double.IsFinite(number);
     }
 
-    private static double Evaluate(PreparedCurve curve, double ageYears)
+    private static double? ReadSiteIndex(object? value)
+    {
+        if (!TryNumber(value, out double number) || number <= 0) return null;
+        return number;
+    }
+
+    private static double Evaluate(PreparedCurve curve, double ageYears, double? siteIndex = null)
     {
         double age = ageYears * (curve.Curve.AgeUnit == "meses" ? 12 : 1) * curve.Curve.AgeFactor;
         return curve.Formula.Evaluate(symbol =>
         {
             if (symbol is "x" or "x1" or "t") return age;
+            if (siteIndex is double mappedSiteIndex && symbol == curve.Curve.SiteIndexSymbol) return mappedSiteIndex;
             if (curve.Curve.FixedInputs?.TryGetValue(symbol, out double fixedValue) == true) return fixedValue;
             if (symbol.Length >= 2 && symbol[0] == 'b' && int.TryParse(symbol.AsSpan(1), NumberStyles.None,
                 CultureInfo.InvariantCulture, out int coefficient) && coefficient >= 0 && coefficient < curve.Curve.Coefficients.Length)

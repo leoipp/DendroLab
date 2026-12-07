@@ -12,7 +12,7 @@ namespace Dendro.Desktop;
 internal sealed class BiologicalAssetView : ToolFormView
 {
     private readonly MainWindow owner;private readonly ProjectSession session;private string[] paths=[];private bool loading;
-    private readonly ComboBox basis=Ui.Combo([]),processed=Ui.Combo([]),baseSheet=Ui.Combo([]),processedSheet=Ui.Combo([]),baseKey=Ui.Combo([]),curveId=Ui.Combo([]),plantingDate=Ui.Combo([]),processingKey=Ui.Combo([]),date=Ui.Combo([]),volume=Ui.Combo([]),inventory=Ui.Combo(["Todos","IFC","IFPC"]),vector=Ui.Combo([]),vectorKey=Ui.Combo([]);
+    private readonly ComboBox basis=Ui.Combo([]),processed=Ui.Combo([]),baseSheet=Ui.Combo([]),processedSheet=Ui.Combo([]),baseKey=Ui.Combo([]),curveId=Ui.Combo([]),plantingDate=Ui.Combo([]),siteIndex=Ui.Combo([]),processingKey=Ui.Combo([]),date=Ui.Combo([]),volume=Ui.Combo([]),inventory=Ui.Combo(["Todos","IFC","IFPC"]),vector=Ui.Combo([]),vectorKey=Ui.Combo([]);
     private readonly StackPanel baseTables=new(){Visibility=Visibility.Collapsed},processedTables=new(){Visibility=Visibility.Collapsed};
     private string[] vectorPaths=[];
     private readonly ListBox columns=new(){SelectionMode=SelectionMode.Multiple,MinHeight=150,MaxHeight=300};
@@ -39,6 +39,8 @@ internal sealed class BiologicalAssetView : ToolFormView
         Ui.Field(form,"Coluna correspondente na tabela do processamento",processingKey);
         Ui.AddHelp(form,"Escolha uma coluna de cada tabela cujos valores identifiquem o mesmo talhão ou unidade. Exemplo: Código do talhão na base = Talhão no processamento. Os nomes das colunas podem ser diferentes; seus valores precisam corresponder. Para cada valor da base, será trazida a medição mais recente do processamento.");
         Ui.Field(form,"Data de medição na tabela do processamento",date);Ui.Field(form,"Volume observado no processamento (m³/ha)",volume);
+        Ui.Field(form,"Índice de sítio (IS) no processamento",siteIndex);
+        Ui.AddHelp(form,"Para curvas que usam IS, selecione a coluna da mesma tabela de processamento que fornece o volume observado. O IS vem da mesma medição vinculada do VTCC e é usado em F(I1, IS), F(I2, IS) e no cálculo do IMA. Com o modelo direto marcado, unidades sem medição válida usam a referência fixa salva na curva.");
         Ui.Field(form,"Tipo de inventário para buscar",inventory);inventory.SelectedIndex=0;
         Ui.Field(form,"Colunas do processamento a trazer (selecione várias)",columns);
         Ui.Section(form,"Fontes alternativas por ordem de prioridade");
@@ -55,7 +57,7 @@ internal sealed class BiologicalAssetView : ToolFormView
             string[] baseColumns=await Task.Run(()=>{using var cursor=new TableCursor(source);return cursor.Columns;});
             int index=edit?fallbackList.SelectedIndex:-1;
             if(edit&&index<0)throw new InvalidOperationException("Selecione a fonte alternativa para editar.");
-            string[] fields=columns.SelectedItems.Cast<string>().ToArray();
+            string[] fields=columns.SelectedItems.Cast<string>().Concat(siteIndex.SelectedItem is string isColumn?[isColumn]:[]).Distinct(StringComparer.Ordinal).ToArray();
             await BiologicalAssetFallbackEditor.Show(owner,session,baseColumns,fields,item=>
             {
                 if(index<0)fallbacks.Add(item);else fallbacks[index]=item;
@@ -71,7 +73,7 @@ internal sealed class BiologicalAssetView : ToolFormView
         form.Children.Add(fallbackActions);
         Ui.Section(form,"Projeção e IMA");
         Ui.Field(form,"Coluna com o ID da curva de crescimento e produção na base",curveId);
-        Ui.AddHelp(form,"Selecione, na base que receberá os resultados, a coluna que contém o ID cadastrado em Crescimento e produção. O valor de cada linha será usado para localizar a curva vigente com esse mesmo ID e projetar o volume dessa unidade. Curvas com entradas além da idade, como IS, usam o valor fixo salvo no ajuste ou sua referência registrada (média geral, intervalo ou valor personalizado).");
+        Ui.AddHelp(form,"Selecione, na base que receberá os resultados, a coluna que contém o ID cadastrado em Crescimento e produção. O valor de cada linha será usado para localizar a curva vigente com esse mesmo ID e projetar o volume dessa unidade. Se a curva usar IS, o índice será lido da mesma medição de processamento que forneceu o volume observado.");
         Ui.Field(form,"Data de plantio na base que receberá os resultados",plantingDate);
         Ui.Field(form,"Projetar até o ano",throughYear);
         form.Children.Add(useModelWhenMissing);
@@ -100,7 +102,7 @@ internal sealed class BiologicalAssetView : ToolFormView
         {
             if(baseKey.SelectedItem is string key&&vectorKey.Items.Contains(key))vectorKey.SelectedItem=key;
         };
-        foreach(var (control,id) in new[]{(basis,"Base"),(processed,"Processing"),(baseKey,"BaseKey"),(curveId,"CurveId"),(plantingDate,"PlantingDate"),(processingKey,"ProcessingKey"),(date,"Date"),(volume,"Volume")})System.Windows.Automation.AutomationProperties.SetAutomationId(control,"BiologicalAsset."+id);
+        foreach(var (control,id) in new[]{(basis,"Base"),(processed,"Processing"),(baseKey,"BaseKey"),(curveId,"CurveId"),(plantingDate,"PlantingDate"),(siteIndex,"SiteIndex"),(processingKey,"ProcessingKey"),(date,"Date"),(volume,"Volume")})System.Windows.Automation.AutomationProperties.SetAutomationId(control,"BiologicalAsset."+id);
         System.Windows.Automation.AutomationProperties.SetAutomationId(vector,"BiologicalAsset.Vector");
         System.Windows.Automation.AutomationProperties.SetAutomationId(vectorKey,"BiologicalAsset.VectorKey");
         System.Windows.Automation.AutomationProperties.SetAutomationId(throughYear,"BiologicalAsset.ThroughYear");
@@ -154,6 +156,7 @@ internal sealed class BiologicalAssetView : ToolFormView
         {
             date.ItemsSource=names;date.SelectedItem=names.FirstOrDefault(c=>c is "Data_Medicao" or "Data" or "Data de medição");
             volume.ItemsSource=names;volume.SelectedItem=names.FirstOrDefault(c=>c is "VTCC_m3_ha" or "Volume_m3_ha" or "VTCC_ha" or "VCCC_ha");
+            siteIndex.ItemsSource=names;siteIndex.SelectedItem=names.FirstOrDefault(c=>c.Equals("IS",StringComparison.OrdinalIgnoreCase)||c.Equals("Indice_Sitio",StringComparison.OrdinalIgnoreCase)||c.Equals("Índice de sítio",StringComparison.OrdinalIgnoreCase));
             columns.ItemsSource=names;foreach(string c in names.Where(c=>c is "VTCC_m3_ha" or "Volume_m3_ha" or "VTCC_ha" or "Fustes_ha" or "VMI_m3_fuste" or "VMI" or "Idade_anos"))columns.SelectedItems.Add(c);
             inventory.IsEnabled=names.Contains("Tipo_Inventario");inventory.SelectedIndex=inventory.IsEnabled?session.Data!.At("processador").S("inventory_type") switch{"IFC"=>1,"IFPC"=>2,_=>0}:0;
         }
@@ -188,12 +191,15 @@ internal sealed class BiologicalAssetView : ToolFormView
         string outputName=TableTools.SuggestedName(name.Text);if(string.IsNullOrWhiteSpace(outputName))throw new InvalidOperationException("Informe o nome do resultado.");
         string path=Path.Combine(session.ProjectWorkFolder(),outputName+".dlb");
         if(CompactBankFile.Exists(session.Resolve(Path.Combine(session.Meta.S("database_path"),outputName+".dlb"))))throw new InvalidOperationException("Já existe uma tabela com esse nome no arquivo do projeto. Escolha outro nome.");
-        var curves=projectionRequested?ActiveCurves():[];
+        bool useDirectModel=useModelWhenMissing.IsChecked==true;
+        var curves=projectionRequested?ActiveCurves(!useDirectModel):[];
         if(projectionRequested&&curves.Length==0)throw new InvalidOperationException("Cadastre e marque como vigente ao menos uma curva de crescimento com ID correspondente aos talhões.");
+        if(projectionRequested&&!useDirectModel&&curves.Any(curve=>curve.SiteIndexSymbol.Length>0)&&siteIndex.SelectedItem is not string)
+            throw new InvalidOperationException("Para projetar uma curva que usa IS a partir do volume observado, selecione na base a coluna com o índice de sítio de cada unidade.");
         var selectedColumns=columns.SelectedItems.Cast<string>().Concat(volumeColumn.Length>0?[volumeColumn]:[]).Distinct(StringComparer.Ordinal).ToArray();
         var options=new BiologicalAssetOptions(b,p,d,selectedColumns,prefix.Text,inventory.SelectedIndex==1?"IFC":inventory.SelectedIndex==2?"IFPC":"",
             true,plantedColumn,curveColumn,volumeColumn,finalYear,curves,referenceMonth,referenceDay,
-            fallbacks.ToArray(),useModelWhenMissing.IsChecked==true);
+            fallbacks.ToArray(),useDirectModel,siteIndex.SelectedItem as string??"");
         var progress=owner.StartTableOperation("Buscando as medições mais recentes para o ativo biológico…");var cancellation=owner.OperationCancellation;
         try
         {
@@ -212,7 +218,7 @@ internal sealed class BiologicalAssetView : ToolFormView
                 :$"Ativo biológico: {result.Linked:N0} vinculados; {result.Missing:N0} sem medição válida; {result.Ambiguous:N0} conflitos na data mais recente.");
             if(projectionRequested)
             {
-                owner.Log($"Diagnóstico da projeção: {result.Missing:N0} sem medição; {result.Ambiguous:N0} chaves ambíguas; {result.MissingPlantingDates:N0} datas de plantio/idades inválidas; {result.MissingCurves:N0} IDs sem curva vigente; {result.InvalidVolumes:N0} volumes ou avaliações de curva inválidos.");
+                owner.Log($"Diagnóstico da projeção: {result.Missing:N0} sem medição; {result.Ambiguous:N0} chaves ambíguas; {result.MissingPlantingDates:N0} datas de plantio/idades inválidas; {result.MissingCurves:N0} IDs sem curva vigente; {result.InvalidVolumes:N0} volumes ou avaliações de curva inválidos; {result.InvalidSiteIndexes:N0} IS ausentes ou inválidos.");
                 if(result.ProjectedRows==0)
                     throw new InvalidOperationException("O vínculo foi salvo, mas nenhuma projeção anual foi calculada. Confira o Histórico e a coluna AB_Projecao_Status. A referência do ano final precisa ser posterior à medição. Chaves que reúnem parcelas distintas precisam de um resumo por talhão ou de uma chave que identifique cada parcela.");
             }
@@ -304,7 +310,7 @@ internal sealed class BiologicalAssetView : ToolFormView
         }
     }
 
-    private BiologicalAssetCurve[] ActiveCurves()
+    private BiologicalAssetCurve[] ActiveCurves(bool allowMappedSiteIndex)
     {
         var result=new List<BiologicalAssetCurve>();
         foreach(var model in session.Data!.Obj("curvas_crescimento").Arr("equacoes").OfType<JsonObject>().Where(m=>m.B("vigente",true)))
@@ -315,18 +321,22 @@ internal sealed class BiologicalAssetView : ToolFormView
             var fixedInputs=new Dictionary<string,double>(StringComparer.Ordinal);
             var savedFixed=model["fixed_inputs"] as JsonObject;
             var savedReferences=model["fixed_input_references"] as JsonObject;
+            var isInput=inputs.SingleOrDefault(i=>i.S("simbolo")!="t"&&i.S("coluna").Equals("IS",StringComparison.OrdinalIgnoreCase));
             foreach(var input in inputs.Where(i=>i.S("simbolo")!="t"))
             {
                 string symbol=input.S("simbolo");
                 if(!TrySavedValue(savedFixed,symbol,out double value)
                     && !TrySavedReference(savedReferences,symbol,out value))
+                {
+                    if(allowMappedSiteIndex&&isInput==input)continue;
                     throw new InvalidOperationException($"A curva {model.S("codigo")} usa a entrada não etária {symbol} ({input.S("coluna")}), mas não tem IS de referência salvo. Abra Inventário > Crescimento e produção, edite essa curva e preencha ‘IS de referência para projeção’.");
+                }
                 fixedInputs[symbol]=value;
             }
             string unit=age.S("coluna") switch{"idade_anos"=>"anos","idade_meses"=>"meses",_=>age.S("unidade",model.S("unidade_idade","meses"))};
             if(unit is not("anos" or "meses"))throw new InvalidOperationException($"Unidade de idade inválida na curva {model.S("codigo")}.");
             var coefficients=Enumerable.Range(0,Dendro.Core.Regression.RegressionEngine.MaximumParameters).Where(i=>model[$"b{i}"]!=null).Select(i=>model.N($"b{i}")).ToArray();
-            result.Add(new(model.S("codigo"),ModelDefinition.FormulaText(model,true),coefficients,unit,age.N("fator",1),fixedInputs));
+            result.Add(new(model.S("codigo"),ModelDefinition.FormulaText(model,true),coefficients,unit,age.N("fator",1),fixedInputs,isInput?.S("simbolo")??""));
         }
         return result.ToArray();
 
