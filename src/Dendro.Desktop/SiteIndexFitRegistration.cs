@@ -51,7 +51,7 @@ internal static class SiteIndexFitRegistration
 
         var save = Ui.Button("Salvar modelo", () => { });
         var cancel = Ui.Button("Cancelar", () => { });
-        var window = Ui.Dialog("Cadastrar modelo de índice de sítio", Ui.WithToolbar(Ui.Scroll(form), cancel, save), 720, 860);
+        var window = Ui.Dialog("Cadastrar modelo de índice de sítio", Ui.WithFooter(Ui.Scroll(form), cancel, save), 720, 860);
         cancel.Click += (_, _) => window.Close();
         save.Click += (_, _) =>
         {

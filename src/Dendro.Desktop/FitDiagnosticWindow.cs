@@ -13,7 +13,7 @@ internal static class FitDiagnosticWindow
 {
     internal static async Task Open(MainWindow owner, ProjectSession session, JsonObject chart, JsonObject fit)
     {
-        (double Observed, double Estimated)[] pairs = [];
+        (double X, double Observed, double Estimated)[] pairs = [];
         await owner.Execute(async () =>
         {
             if (!fit.B("converged")) throw new InvalidOperationException("O modelo precisa ter convergido para abrir o diagnóstico.");
@@ -49,7 +49,7 @@ internal static class FitDiagnosticWindow
                         double estimated = objective == "projection"
                             ? initial > tolerance ? point.ProjectionY1 * Evaluate(point, point.ProjectionI2) / initial : double.NaN
                             : initial;
-                        return (Observed: objective == "projection" ? point.ProjectionY2 : point.Y, Estimated: estimated);
+                        return (X: point.X, Observed: objective == "projection" ? point.ProjectionY2 : point.Y, Estimated: estimated);
                     })
                     .Where(pair => double.IsFinite(pair.Estimated) && double.IsFinite(pair.Observed)).ToArray();
             });
@@ -67,6 +67,7 @@ internal static class FitDiagnosticWindow
         if (fit["diagnostics"] is JsonArray diagnostics)
             foreach (var diagnostic in diagnostics.Select(value => value?.GetValue<string>()).Where(value => !string.IsNullOrWhiteSpace(value)))
                 form.Children.Add(Ui.Text("Alerta: " + diagnostic));
+        AddParameterInference(form, fit);
         form.Children.Add(Ui.Text("Resíduo = estimado − observado. Valores positivos indicam superestimação."));
         var charts = new Grid { Height = 370 };
         for (int i = 0; i < 3; i++) charts.ColumnDefinitions.Add(new ColumnDefinition());
@@ -75,7 +76,11 @@ internal static class FitDiagnosticWindow
             var plot = new DiagnosticPlot(title, x, y, values, mode) { Margin = new Thickness(4) };
             Grid.SetColumn(plot, column); charts.Children.Add(plot);
         }
-        Add("Resíduos × estimado", "Estimado", "Resíduo", pairs.Select(p => (p.Estimated, p.Estimated - p.Observed)).ToArray(), 0, 0);
+        string xName = chart["x_variables"] is JsonArray xVariables && xVariables.Count > 0
+            ? xVariables[0]?.GetValue<string>() ?? "X"
+            : chart.S("x", "X");
+        if (fit.S("objective_id") == "projection") xName += " (inicial)";
+        Add("Resíduos × " + xName, xName, "Resíduo", pairs.Select(p => (p.X, p.Estimated - p.Observed)).ToArray(), 0, 0);
         Add("Observado × estimado", "Estimado", "Observado", pairs.Select(p => (p.Estimated, p.Observed)).ToArray(), 1, 1);
         const int bins = 20;
         const double lo = -100, width = 10;
@@ -92,6 +97,66 @@ internal static class FitDiagnosticWindow
             $"Resíduo (%) = 100 × (estimado − observado) / observado. {omitted:N0} observações fora de −100% a 100% ou com observado zero não entram no histograma.");
         form.Children.Add(charts);
         Ui.Dialog("Diagnóstico do ajuste", Ui.Scroll(form), 1120, 610).ShowDialog();
+    }
+
+    private static void AddParameterInference(StackPanel form, JsonObject fit)
+    {
+        int k = (int)fit.N("parameters");
+        form.Children.Add(Ui.Text("Parâmetros", 15));
+        if (fit["se_b0"] is null && fit.S("inference_status").Length == 0)
+        {
+            form.Children.Add(Ui.Text("Erro padrão e correlação não disponíveis neste ajuste salvo. Ajuste novamente para calculá-los."));
+            return;
+        }
+        string Number(JsonNode? value, string format) =>
+            value is null ? "—" : Dendro.Core.JsonExtensions.Number(value).ToString(format, CultureInfo.CurrentCulture);
+        var parameterRows = new JsonArray();
+        for (int j = 0; j < k; j++)
+            parameterRows.Add(new JsonArray(
+                "b" + j,
+                Number(fit["b" + j], "G8"),
+                Number(fit["se_b" + j], "G4"),
+                Number(fit["cv_b" + j], "0.##"),
+                Number(fit["t_b" + j], "0.##")));
+        var parameters = Ui.Grid(new JsonObject
+        {
+            ["columns"] = new JsonArray("Parâmetro", "Estimativa", "Erro padrão", "CV (%)", "t"),
+            ["rows"] = parameterRows,
+        });
+        parameters.IsReadOnly = true;
+        parameters.CanUserAddRows = false;
+        parameters.HeadersVisibility = DataGridHeadersVisibility.Column;
+        parameters.HorizontalAlignment = HorizontalAlignment.Left;
+        parameters.Margin = new Thickness(0, 4, 0, 6);
+        form.Children.Add(parameters);
+        if (fit["correlation"] is JsonArray matrix && matrix.Count == k)
+        {
+            form.Children.Add(Ui.Text("Correlação entre os parâmetros", 13));
+            var correlationRows = new JsonArray();
+            for (int j = 0; j < k; j++)
+            {
+                var line = new JsonArray("b" + j);
+                for (int h = 0; h < k; h++)
+                    line.Add(h > j ? "" : Number(matrix[j] is JsonArray values && h < values.Count ? values[h] : null, "0.000"));
+                correlationRows.Add(line);
+            }
+            var correlation = Ui.Grid(new JsonObject
+            {
+                ["columns"] = new JsonArray(new JsonNode?[] { "" }.Concat(Enumerable.Range(0, k).Select(i => (JsonNode?)("b" + i))).ToArray()),
+                ["rows"] = correlationRows,
+            });
+            correlation.IsReadOnly = true;
+            correlation.CanUserAddRows = false;
+            correlation.HeadersVisibility = DataGridHeadersVisibility.Column;
+            correlation.HorizontalAlignment = HorizontalAlignment.Left;
+            correlation.Margin = new Thickness(0, 4, 0, 6);
+            form.Children.Add(correlation);
+        }
+        form.Children.Add(Ui.Text($"Inferência: {fit.S("inference_status", "não calculada")} · GL do resíduo: {Number(fit["inference_df"], "N0")} · CV máximo: {Number(fit["max_cv_pct"], "0.#")}% · |r| máximo: {Number(fit["max_abs_correlation"], "0.000")}"));
+        if (fit["inference_warnings"] is JsonArray warnings)
+            foreach (var warning in warnings.Select(value => value?.GetValue<string>()).Where(value => !string.IsNullOrWhiteSpace(value)))
+                form.Children.Add(Ui.Text("Alerta: " + warning));
+        form.Children.Add(Ui.Text("Erros padrão assintóticos (linearização no ponto ótimo). Remedições da mesma parcela entram como observações independentes, o que torna os erros otimistas."));
     }
 
     private sealed class DiagnosticPlot(string title, string xLabel, string yLabel, (double X, double Y)[] points, int mode) : FrameworkElement

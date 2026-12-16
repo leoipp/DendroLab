@@ -18,9 +18,10 @@ internal sealed class ModelsView : DockPanel, IContextRibbonActions
     private readonly Button? inverseButton;
     private readonly Button? activateButton;
     private readonly Button? deactivateButton;
+    private readonly Button? volumeVigencyButton;
     private readonly Button? editVersionButton;
     private readonly StackPanel ribbonActions = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-    public bool UseRibbonActions => growth;
+    public bool UseRibbonActions => true;
     public string RibbonTabHeader => "Tabela";
     private JsonArray Rows =>
         growth
@@ -34,32 +35,26 @@ internal sealed class ModelsView : DockPanel, IContextRibbonActions
         this.growth = growth;
         grid.IsReadOnly = true;
         grid.CanUserAddRows = false;
-        grid.SelectionMode = growth ? DataGridSelectionMode.Extended : DataGridSelectionMode.Single;
+        grid.SelectionMode = DataGridSelectionMode.Extended;
         grid.SelectionUnit = DataGridSelectionUnit.FullRow;
         DataGridClipboard.Attach(grid);
         grid.AutoGeneratingColumn += (_, args) =>
         {
             if (args.PropertyName == "__source_index") args.Cancel = true;
         };
-        Button Action(string label, CommandIconKind icon, Action click) => growth
-            ? ContextRibbonActions.Action(owner, label, icon, click)
-            : Ui.IconButton(label, icon, click);
-        var bar = new WrapPanel
-        {
-            Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
+        Button Action(string label, CommandIconKind icon, Action click) =>
+            ContextRibbonActions.Action(owner, label, icon, click);
         var newButton = Action("Novo modelo", CommandIconKind.New, () =>
         {
             _ = owner.Execute(() => Edit(-1));
         });
-        editButton = Action("Editar modelo selecionado", CommandIconKind.Rename, () =>
+        editButton = Action("Editar selecionado", CommandIconKind.Rename, () =>
         {
             _ = owner.Execute(() => Edit(SelectedSourceIndex()));
         });
         if (!growth)
         {
-            duplicateButton = Action("Duplicar modelo selecionado", CommandIconKind.Copy, () =>
+            duplicateButton = Action("Duplicar", CommandIconKind.Copy, () =>
             {
                 int index = SelectedSourceIndex();
                 if (index < 0 || index >= Rows.Count || Rows[index] is not JsonObject selected)
@@ -68,6 +63,8 @@ internal sealed class ModelsView : DockPanel, IContextRibbonActions
                 copy["codigo"] = "";
                 _ = owner.Execute(() => Edit(-1, copy));
             });
+            volumeVigencyButton = Action("Tornar vigentes selecionados", CommandIconKind.Activate,
+                () => _ = owner.Execute(ToggleSelectedVolumeVigency));
         }
         removeButton = Action("Excluir selecionados", CommandIconKind.Remove, () =>
         {
@@ -75,10 +72,12 @@ internal sealed class ModelsView : DockPanel, IContextRibbonActions
         });
         if (!growth)
         {
-            bar.Children.Add(newButton);
-            bar.Children.Add(editButton);
-            if (duplicateButton != null) bar.Children.Add(duplicateButton);
-            bar.Children.Add(removeButton);
+            ribbonActions.Children.Add(ContextRibbonActions.Group(owner, "Modelo",
+                newButton, editButton, duplicateButton!));
+            ribbonActions.Children.Add(ContextRibbonActions.Separator());
+            ribbonActions.Children.Add(ContextRibbonActions.Group(owner, "Vigência", volumeVigencyButton!));
+            ribbonActions.Children.Add(ContextRibbonActions.Separator());
+            ribbonActions.Children.Add(ContextRibbonActions.Group(owner, "Catálogo", removeButton));
         }
         if (growth)
         {
@@ -106,13 +105,6 @@ internal sealed class ModelsView : DockPanel, IContextRibbonActions
             ribbonActions.Children.Add(ContextRibbonActions.Separator());
             ribbonActions.Children.Add(ContextRibbonActions.Group(owner, "Catálogo", removeButton, exportButton));
         }
-        else
-        {
-            var toolbar = new DockPanel { Margin = new Thickness(4, 1, 4, 3), LastChildFill = true };
-            toolbar.Children.Add(bar);
-            DockPanel.SetDock(toolbar, Dock.Top);
-            Children.Add(toolbar);
-        }
         Children.Add(grid);
         grid.SelectionChanged += (_, _) => UpdateActionStates();
         grid.MouseDoubleClick += async (_, _) =>
@@ -135,28 +127,48 @@ internal sealed class ModelsView : DockPanel, IContextRibbonActions
         if (duplicateButton != null)
             duplicateButton.IsEnabled = singleSelection;
         removeButton.IsEnabled = hasSelection;
+        if (volumeVigencyButton != null)
+        {
+            int[] selected = SelectedSourceIndexes();
+            bool allCurrent = selected.Length > 0 && selected.All(selectedIndex => Rows[selectedIndex]!.B("vigente", true));
+            string label = allCurrent ? "Desabilitar selecionados" : "Tornar vigentes selecionados";
+            volumeVigencyButton.Content = label;
+            volumeVigencyButton.Tag = allCurrent ? CommandIconKind.Deactivate : CommandIconKind.Activate;
+            volumeVigencyButton.IsEnabled = hasSelection;
+            volumeVigencyButton.ToolTip = allCurrent
+                ? "Desabilita os modelos selecionados para que não sejam usados no processamento."
+                : "Habilita os modelos selecionados para uso no processamento.";
+            System.Windows.Automation.AutomationProperties.SetName(volumeVigencyButton, label);
+        }
         if (activateButton != null)
         {
             int[] selectedGrowthRows = SelectedSourceIndexes();
-            activateButton.IsEnabled = growth && selectedGrowthRows.Any(selectedIndex =>
+            bool hasInactiveSelection = selectedGrowthRows.Any(selectedIndex =>
                 selectedIndex >= 0 && selectedIndex < Rows.Count && !Rows[selectedIndex]!.B("vigente", true));
-            string actionLabel = selectedGrowthRows.Length > 1
-                ? "Tornar vigentes as versões selecionadas"
-                : "Tornar vigente para este ID";
-            System.Windows.Automation.AutomationProperties.SetName(activateButton, actionLabel);
-            activateButton.ToolTip = selectedGrowthRows.Length > 1
-                ? actionLabel + ". Ativa uma versão por ID; selecione no máximo uma versão de cada ID."
-                : "Torna vigente a versão selecionada para o ID dela.";
+            activateButton.IsEnabled = hasInactiveSelection;
+            if (growth)
+            {
+                string actionLabel = selectedGrowthRows.Length > 1
+                    ? "Tornar vigentes as versões selecionadas"
+                    : "Tornar vigente para este ID";
+                System.Windows.Automation.AutomationProperties.SetName(activateButton, actionLabel);
+                activateButton.ToolTip = selectedGrowthRows.Length > 1
+                    ? actionLabel + ". Ativa uma versão por ID; selecione no máximo uma versão de cada ID."
+                    : "Torna vigente a versão selecionada para o ID dela.";
+            }
+            else activateButton.ToolTip = "Habilita os modelos selecionados para uso no processamento.";
         }
         if (deactivateButton != null)
         {
             int[] selectedGrowthRows = SelectedSourceIndexes();
             bool hasCurrent = selectedGrowthRows.Any(selectedIndex =>
                 selectedIndex >= 0 && selectedIndex < Rows.Count && Rows[selectedIndex]!.B("vigente", true));
-            deactivateButton.IsEnabled = growth && hasCurrent;
-            deactivateButton.ToolTip = selectedGrowthRows.Length > 1
-                ? "Desabilita a vigência das versões selecionadas."
-                : "Desabilita a vigência desta versão.";
+            deactivateButton.IsEnabled = hasCurrent;
+            deactivateButton.ToolTip = growth
+                ? selectedGrowthRows.Length > 1
+                    ? "Desabilita a vigência das versões selecionadas."
+                    : "Desabilita a vigência desta versão."
+                : "Desabilita os modelos selecionados para que não sejam usados no processamento.";
         }
         if (inverseButton != null)
             inverseButton.IsEnabled = singleSelection;
@@ -173,6 +185,30 @@ internal sealed class ModelsView : DockPanel, IContextRibbonActions
         .Where(index => index >= 0 && index < Rows.Count)
         .Distinct()
         .ToArray();
+
+    private async Task SetSelectedVolumeVigency(bool current)
+    {
+        int[] indices = SelectedSourceIndexes();
+        if (indices.Length == 0) return;
+        await session.Mutate(new JsonObject
+        {
+            ["op"] = "volume_set_vigency",
+            ["indices"] = new JsonArray(indices.Select(index => (JsonNode?)JsonValue.Create(index)).ToArray()),
+            ["vigente"] = current,
+        });
+        Refresh();
+        owner.Log(current
+            ? $"{indices.Length:N0} modelo(s) volumétrico(s) habilitado(s) e tornado(s) vigente(s)."
+            : $"Vigência removida de {indices.Length:N0} modelo(s) volumétrico(s). Eles não serão usados no processamento.");
+    }
+
+    private Task ToggleSelectedVolumeVigency()
+    {
+        int[] indices = SelectedSourceIndexes();
+        if (indices.Length == 0) return Task.CompletedTask;
+        bool makeCurrent = indices.Any(index => !Rows[index]!.B("vigente", true));
+        return SetSelectedVolumeVigency(makeCurrent);
+    }
 
     private async Task ActivateSelectedGrowthModels()
     {
@@ -238,10 +274,10 @@ internal sealed class ModelsView : DockPanel, IContextRibbonActions
     private void Refresh()
     {
         var t = new DataTable();
-        int maxBeta = Rows.OfType<JsonObject>().SelectMany(r => r.AsObject().Select(p => p.Key))
+        int maxBeta = Math.Max(3, Rows.OfType<JsonObject>().SelectMany(r => r.AsObject().Select(p => p.Key))
             .Select(key => Regex.Match(key, "^b(\\d+)$"))
             .Where(match => match.Success && int.TryParse(match.Groups[1].Value, out int n) && n is >= 3 and <= 31)
-            .Select(match => int.Parse(match.Groups[1].Value)).DefaultIfEmpty(2).Max();
+            .Select(match => int.Parse(match.Groups[1].Value)).DefaultIfEmpty(2).Max());
         var columns = new[] { "ID", "Modelo", "Ano", "Vigente" }
             .Concat(Enumerable.Range(0, maxBeta + 1).Select(i => "b" + i))
             .Concat(growth ? ["Fórmula", "Entradas esperadas", "Referência X2 / IS"] : ["Fórmula", "Entradas esperadas"]);
@@ -258,7 +294,7 @@ internal sealed class ModelsView : DockPanel, IContextRibbonActions
                 r.S("codigo"),
                 r.S("modelo_nome", r.S("modelo", growth ? "" : "Schumacher–Hall")),
                 growth ? r.N("ano").ToString() : "",
-                growth ? (r.B("vigente", true) ? "Sim" : "Não") : ""
+                r.B("vigente", true) ? "Sim" : "Não"
             };
             for (int i = 0; i <= maxBeta; i++) values.Add(r["b" + i] == null ? "" : r.N("b" + i).ToString("G12"));
             values.AddRange([
@@ -456,10 +492,11 @@ internal sealed class ModelsView : DockPanel, IContextRibbonActions
                 }
             };
         var apply = Ui.Button(index < 0 ? "Cadastrar modelo" : "Salvar modelo", () => { });
-        form.Children.Add(apply);
+        var cancel = Ui.Button("Cancelar", () => { });
+        cancel.IsCancel = true;
         var window = Ui.Dialog(
             growth ? "Modelo de crescimento e produção" : "Modelo volumétrico",
-            Ui.Scroll(form),
+            Ui.WithFooter(Ui.Scroll(form), cancel, apply),
             760,
             850
         );
@@ -605,7 +642,7 @@ internal sealed class ModelsView : DockPanel, IContextRibbonActions
         var cancel = Ui.Button("Cancelar", () => { });
         var window = Ui.Dialog(
             "Editar ano e vigência",
-            Ui.WithToolbar(Ui.Scroll(form), cancel, save),
+            Ui.WithFooter(Ui.Scroll(form), cancel, save),
             480,
             360);
         cancel.Click += (_, _) => window.Close();

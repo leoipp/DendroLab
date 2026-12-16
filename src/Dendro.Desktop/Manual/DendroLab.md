@@ -95,7 +95,7 @@ Relaciona medições da mesma árvore, parcela, talhão, lote ou projeto ao long
 ### Identificação
 Árvore, parcela, talhão e lote usam as chaves de Configurações → Identificação. O pareamento retira a data e não acrescenta origem/contexto automaticamente, para encontrar a mesma unidade entre arquivos de anos diferentes. Se códigos se repetirem entre unidades distintas, inclua um campo estável como parte da chave correspondente nas Configurações. Projeto usa Contexto_ID ou Grupo quando houver. Selecione um ou mais níveis; cada nível gera uma tabela própria. Confira as chaves exibidas antes de executar.
 ### Como usar
-Escolha a tabela, a coluna temporal, as variáveis e o nível de pareamento. Selecione o formato de saída e a regra para registros repetidos. A opção que exige valor único interrompe a operação ao detectar duplicatas; uma agregação deve representar uma decisão metodológica consciente.
+Escolha a tabela, a coluna temporal, as variáveis e o nível de pareamento. Selecione o formato de saída e a regra para registros repetidos. A opção que exige valor único interrompe a operação ao detectar duplicatas; uma agregação deve representar uma decisão metodológica consciente. Nas agregações, campos de data (por exemplo, Data_Medicao) são agregados como datas e saem no formato aaaa-mm-dd; soma vira a data mais recente e média vira a data média. Campos de texto (por exemplo, tipo de inventário) não interrompem a operação: a célula recebe os valores distintos do ano separados por " | ".
 ### Conferência
 Uma troca de numeração de árvores entre campanhas pode criar pares incorretos mesmo com datas válidas. Confira exemplos conhecidos e unidades desaparecidas ou novas antes de calcular crescimento. Pareamento não prova que duas observações são independentes nem corrige mudanças de protocolo.
 
@@ -154,13 +154,13 @@ Selecione tabela, eixos X/Y e, se necessário, um campo de estratos e filtros de
 ### Seleção de pontos
 A seleção representa linhas da tabela. Um ponto sobreposto pode esconder outras observações; transparência e estratos ajudam a perceber a densidade. Confira a origem antes de remover linhas ou interpretar pontos ausentes por valores não numéricos.
 ### Recursos de interpretação
-O violino resume a distribuição de Y em faixas de X. Quantidade de faixas, resolução, suavização e regra de outlier alteram a aparência da distribuição. Essas opções não equivalem a mudar os dados de origem.
+O violino resume a distribuição de Y em faixas de X. Quantidade de faixas, resolução, suavização e regra de outlier alteram a aparência da distribuição. Essas opções não equivalem a mudar os dados de origem. Para configurar curvas de índice de sítio, clique com o botão direito sobre o gráfico ou sobre ele em Conteúdos e escolha **Índice de sítio**; as curvas aplicadas podem ser removidas pelo menu do gráfico.
 ### Saídas
 Gráficos salvos registram a origem e a configuração no projeto. A geração em lote identifica a fonte no título. Para comparar figuras, use as mesmas unidades, limites e escalas; eixos automáticos diferentes podem exagerar diferenças visuais.
 
 ## Ajuste de regressão
 ### Entradas e execução
-Parta de um gráfico, escolha a família da equação e mapeie Y e os preditores. Ajustes podem usar mais de um preditor conforme a família. Confira o número de coeficientes, as condições de domínio e as observações selecionadas.
+Parta de um gráfico, escolha a família da equação e mapeie Y e os preditores. Ajustes podem usar mais de um preditor conforme a família. No **Ajuste em lote**, selecione vários gráficos e modelos; marque **Salvar automaticamente os ajustes convergidos em Regressões salvas** para incluir os resultados diretamente no catálogo, com IDs distintos gerados pelo aplicativo. Confira o número de coeficientes, as condições de domínio e as observações selecionadas.
 ### Como ocorre o ajuste
 O DendroLab usa os pontos mantidos no gráfico e tenta encontrar os até oito coeficientes (`b0` a `b7`) que minimizam a soma dos quadrados dos resíduos, isto é, das diferenças entre Y observado e Y previsto pela equação. Linhas excluídas no gráfico não entram no ajuste. Linhas sem valores numéricos válidos nos eixos ou preditores necessários, e avaliações que geram valores indefinidos, não podem contribuir para aquele modelo. **N** informa quantos pares foram usados; confira esse número ao comparar modelos.
 
@@ -180,8 +180,23 @@ Transformações logarítmicas e expressões não lineares têm restrições: lo
 - **RMSE** é a raiz do erro quadrático médio, na mesma unidade de Y. Menor é melhor ao comparar modelos na mesma resposta e nas mesmas observações; grandes erros pesam mais.
 - **AIC** e **BIC** combinam erro e penalização pela quantidade de coeficientes. Em geral, menor é preferível ao comparar modelos para a mesma resposta e a mesma amostra. Não são prova de validade externa.
 - **N** é o número de observações usadas; `b0` a `b7`, quando usados, são os coeficientes estimados. Seu significado depende da fórmula e das unidades de cada preditor.
+- **EP bᵢ** é o erro padrão assintótico do coeficiente: quanto ele poderia variar se a amostra fosse outra, sob as hipóteses do ajuste. Está na mesma unidade do coeficiente.
+- **CV% bᵢ** é o erro padrão relativo, `100 × EP / |bᵢ|`. Coeficientes com CV acima de 20% são pouco determinados pelos dados; o valor estimado pode mudar bastante com pequenas alterações da base.
+- **|r| máx** é a maior correlação, em valor absoluto, entre dois coeficientes do mesmo ajuste. Valores acima de 0,99 indicam que os dados não separam bem o efeito desses parâmetros: combinações diferentes produzem curvas quase iguais. É comum em modelos de três parâmetros, como Chapman–Richards, quando faltam observações nas idades jovens.
 
 Um R² elevado ou o rótulo **CONVERGENTE** não prova independência dos erros, ausência de viés ou capacidade de extrapolar. Examine o gráfico de dispersão e os resíduos por idade, tamanho e grupo; observe se o erro aumenta com a idade ou muda de padrão. Quando possível, avalie a predição em dados que não participaram do ajuste. Não escolha um modelo apenas pela aparência da curva ou por uma métrica isolada.
+### Janela de diagnóstico do ajuste
+Dê duplo clique em uma linha da tabela de ajustes para abrir o diagnóstico. A janela mostra objetivo, N, R², RMSE, MAE, bias, o status do otimizador e os alertas do ajuste.
+
+O quadro **Parâmetros** lista, para cada coeficiente, a estimativa, o erro padrão, o CV (%) e o valor t (`bᵢ / EP`). Abaixo, a **Correlação entre os parâmetros** apresenta a matriz de correlação (triângulo inferior). A linha **Inferência** informa o status (**OK** ou **ALERTA**), os graus de liberdade do resíduo (`N − número de coeficientes`), o maior CV e a maior correlação. Alertas aparecem quando algum CV passa de 20% ou alguma correlação passa de 0,99 em valor absoluto. Os limites são referências práticas, não testes formais.
+
+Os erros padrão são assintóticos, calculados por linearização no ponto ótimo. Eles supõem observações independentes; remedições da mesma parcela tratadas como pontos separados tornam os erros otimistas. Em ajustes de fronteira, a inferência não se aplica. Ajustes salvos antes desta versão não têm esses campos; ajuste novamente para calculá-los.
+
+Os gráficos são:
+- **Resíduos × X1**: resíduo (estimado − observado) contra o primeiro preditor do ajuste, normalmente a idade em curvas de crescimento. Use para ver viés por faixa de idade e aumento da dispersão com a idade. No objetivo de projeção, X1 é a idade inicial do par.
+- **Observado × estimado**, com a diagonal de concordância perfeita.
+- **Distribuição dos resíduos** em percentual do observado, entre −100% e 100%.
+
 ### Salvar e reutilizar
 Salve a regressão identificando origem, unidades e significado dos preditores. O cadastro em Volumetria, Crescimento e produção ou Índice de sítio exige mapear cada entrada para o contexto correto. Trocar a unidade de X sem transformar o modelo altera sua interpretação.
 
@@ -266,7 +281,7 @@ Compara modelos cadastrados em Crescimento e produção. Selecione até 12 model
 ### Resultados
 O gráfico mostra IMA e ICA e marca cruzamentos. O relatório registra faixa, extremos e cruzamentos encontrados. Uma idade de cruzamento do ICA por diferença anual pode não coincidir com o máximo exato do IMA contínuo.
 ### Curvas com índice de sítio (IS)
-Quando uma equação de crescimento usa IS como entrada, escolha **Usar IS fixo salvo na equação** ou uma curva-guia de sítio salva. Ao escolher a curva-guia, o aplicativo cria até nove variantes com os valores de IS calculados para as classes/curvas daquele gráfico. Marque as variantes que deseja analisar; as nove opções do mesmo modelo começam agrupadas no gráfico e podem ser reorganizadas arrastando-as. Confirme que a entrada IS da equação corresponde à variável usada pelo modelo-guia, à idade-base e à unidade da curva-guia. A seleção vale só para essa análise e não altera o IS fixo registrado na equação. Gráficos de sítio antigos precisam ser reaplicados e salvos para guardar a fórmula e os coeficientes exatos da curva-guia.
+Quando uma equação de crescimento usa IS como entrada, escolha **Usar IS fixo salvo na equação** ou uma curva-guia de sítio salva. Ao escolher a curva-guia, o aplicativo cria uma variante para cada valor de IS definido no gráfico. Marque as variantes que deseja analisar; as opções do mesmo modelo começam agrupadas e podem ser reorganizadas arrastando-as. Confirme que a entrada IS da equação corresponde à variável usada pelo modelo-guia, à idade-base e à unidade da curva-guia. A seleção vale só para essa análise e não altera o IS fixo registrado na equação. Gráficos de sítio antigos precisam ser reaplicados e salvos para guardar a fórmula, os coeficientes e os valores de IS exatos da curva-guia.
 ### Interpretação
 Um cruzamento pode representar máximo ou mínimo; confirme a forma da curva. Ausência de cruzamento significa ausência detectada no intervalo analisado. Curvas coincidentes não fornecem uma idade única de culminação, e valores negativos ou não finitos precisam ser investigados.
 
@@ -321,7 +336,7 @@ Cadastre ID, nome, coeficientes e tipo de volume: VTCC (total com casca), VCCC (
 ### Regra técnica
 Equações legadas usam a forma Schumacher–Hall quando essa é a definição registrada: `V = exp(b0) × DAP^b1 × H^b2`. Fórmulas personalizadas podem usar `exp`, `log`, potência `^` e funções como `max(a,b)`. As unidades são as entradas mapeadas no cadastro; por exemplo, `vtcc` pode receber o VTCC por árvore, `DAP` o DAP em centímetros e `Altura` a altura em metros. Um coeficiente ajustado com DAP em centímetros não deve receber milímetros diretamente.
 ### Como usar
-Defina os modelos, confira os códigos que relacionam os dados às equações e avalie exemplos conhecidos. Os códigos derivados do lote usam duas letras mais `1R` ou `2R`; por isso, os modelos informados como ALF, BAX, COA, COE, COR, ITA, MAC, PDA, PEN, PIC, POM, SAB, SBA e VIR são cadastrados, respectivamente, com os prefixos AL, BA, CA, CE, CR, IT, MA, PD, PE, PC, PO, SA, SB e VI. A lista VCCC inclui os modelos 1R/2R disponíveis e o modelo geral de `> 15 anos`. Em Regras de volumetria das Configurações, revise o limite de idade da equação geral quando aplicável.
+Defina os modelos, confira os códigos que relacionam os dados às equações e avalie exemplos conhecidos. Em Configurações → Regras de volumetria, o padrão extrai o prefixo pelas posições definidas do lote e acrescenta `1R` ou `2R` conforme a posição configurada; exceções permitem converter um prefixo do lote para o prefixo do ID do modelo. A regra também define o ID usado quando a idade supera o limite. O Processador grava o código aplicado em `EQ_COD` e usa os modelos vigentes desse ID.
 ### Conferência
 Nos modelos VCCC cadastrados com limite inferior, a fórmula usa `max(0, expressão)`. `max(a,b)` retorna o maior dos dois valores; assim, se a equação ajustada der volume comercial negativo para uma árvore pequena, o resultado gravado é zero. Isso não altera os betas nem recalibra a equação: apenas impede uma estimativa fisicamente impossível abaixo de zero. Confira o domínio dos dados, pois esse limite pode afetar previsões perto da faixa inferior de ajuste. Não misture volumes com e sem casca na mesma interpretação. Confira a unidade da saída, a escala de aplicação por árvore e as agregações por hectare.
 Quando DAP e H são ambos exatamente zero, o Processador grava VTCC, VCCC, VTSC e VCSC como zero e não conta esse registro na auditoria de hierarquia dos volumes. Medidas parcialmente ausentes ou inválidas continuam exigindo revisão.
@@ -344,13 +359,13 @@ Uma curva cuja idade é medida em meses exige conversão correta quando a análi
 ### Objetivo
 Organiza modelos para relacionar idade, altura e condição de sítio. Cadastre as famílias e entradas e confira a unidade de idade e altura antes de usar equações-guia em gráficos ou aplicações.
 ### Parâmetros de interpretação
-A idade-base fornece a referência comum para comparar sítios. Nos gráficos que usam a equação-guia vigente, selecione a curva, informe a idade-base em anos e configure o desvio máximo admitido nessa referência, quando essa opção for usada.
+A idade-base fornece a referência comum para comparar sítios. Nos gráficos que usam a equação-guia vigente, informe a idade-base em anos. Você pode manter o desvio percentual em torno da curva-guia ou definir a quantidade de sítios, a distância de IS entre eles e ancorar a série no IS mínimo ou máximo na idade-base.
 ### Como usar
 Cadastre ou registre o modelo ajustado, confirme o ID e sua vigência e verifique algumas observações conhecidas. Compare classes somente depois de conferir a equivalência das unidades e do conceito de altura usado.
 ### Cuidados
 Altura dominante e altura média são indicadores diferentes. O fato de uma coluna se chamar H não determina seu significado. Classificação de sítio depende do modelo, da idade-base e da qualidade das observações; não atribua equivalência entre classes de modelos diferentes sem verificar suas definições.
-### Referência das nove curvas
-Os valores de IS exibidos nas nove curvas são calculados pela equação-guia selecionada na idade-base, conforme as classes configuradas no gráfico. O gráfico salvo guarda uma cópia da equação e dos coeficientes usados. Para disponibilizar essa referência em ICA/IMA ou na calibração inversa, aplique novamente e salve gráficos antigos na versão atual do aplicativo. Confira se a variável usada pelo modelo-guia, idade-base e unidade do IS são compatíveis com a equação de crescimento antes de comparar curvas.
+### Referência das curvas
+Os valores de IS exibidos nas curvas são calculados pela equação-guia selecionada na idade-base, conforme o desvio percentual ou a série definida no gráfico. O gráfico salvo guarda os valores de IS, a equação e os coeficientes usados. Para disponibilizar essa referência em ICA/IMA ou na calibração inversa, aplique novamente e salve gráficos antigos na versão atual do aplicativo. Confira se a variável usada pelo modelo-guia, idade-base e unidade do IS são compatíveis com a equação de crescimento antes de comparar curvas.
 
 ## Regressões salvas e famílias de modelos
 ### Dois cadastros
@@ -499,7 +514,7 @@ As opções estatísticas do processamento não implementam automaticamente a va
 
 ## Configurações: regras de volumetria e comparação IFC
 ### Volumetria
-Regras de volumetria reúne opções que complementam as equações, como o limite de idade da equação geral. Os coeficientes, entradas e tipos de volume são cadastrados no catálogo próprio. Confira a faixa de idade e o código de aplicação antes de mudar uma regra geral.
+Regras de volumetria reúne o limite de idade e o mapeamento que gera o ID das equações a partir do Lote: posições do prefixo, posição de classe, sufixos, ID geral e exceções de prefixo. Os coeficientes, entradas, tipos de volume e vigência são cadastrados no catálogo próprio. Confira `EQ_COD` no resultado para confirmar a ligação aplicada antes de processar a base inteira.
 ### Comparação IFC
 Quando habilitada e aplicável ao resultado, a comparação utiliza parâmetros e limiares para classificação e formatação. Os limiares verde e amarelo orientam destaque; não alteram a equação volumétrica por si só.
 ### Leitura dos resultados

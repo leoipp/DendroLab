@@ -34,9 +34,9 @@ internal static class LidarRasterDialog
             output = Path.GetFullPath(picked); outputPath.Text = output;
         });
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
-        buttons.Children.Add(Ui.Button("Cancelar", () => dialog!.DialogResult = false, Ui.ActionEmphasis.Secondary, size: Ui.ActionSize.Small));
-        buttons.Children.Add(Ui.Button("Gerar raster", () =>
+        var cancel = Ui.Button("Cancelar", () => dialog!.DialogResult = false, Ui.ActionEmphasis.Secondary, size: Ui.ActionSize.Small);
+        cancel.IsCancel = true;
+        var generate = Ui.Button("Gerar raster", () =>
         {
             if (!TryNumber(cellSize.Text, out double cell) || cell <= 0)
             { Ui.Alert("Tamanho inválido", "Informe um tamanho de célula positivo.", Ui.MessageTone.Warning); return; }
@@ -51,9 +51,8 @@ internal static class LidarRasterDialog
             result = new(inputPath, output, cell, epsgCode, (float)nd, minimum, suffix.Text,
                 format.SelectedIndex switch { 1 => LidarRasterFormat.Ascii, 2 => LidarRasterFormat.Both, _ => LidarRasterFormat.GeoTiff });
             dialog!.DialogResult = true;
-        }, Ui.ActionEmphasis.Primary));
-        panel.Children.Add(buttons);
-        dialog = Ui.Dialog(metricName, panel, 660, 570); dialog.Owner = owner;
+        }, Ui.ActionEmphasis.Primary);
+        dialog = Ui.Dialog(metricName, Ui.WithFooter(Ui.Scroll(panel), cancel, generate), 660, 570); dialog.Owner = owner;
         dialog.ShowDialog();
         return result;
     }

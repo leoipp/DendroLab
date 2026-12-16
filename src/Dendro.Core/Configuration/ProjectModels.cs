@@ -78,12 +78,12 @@ public static class ProjectModels
             : type == "VCCC" ? "razao" : "direto");
         if (mode is not ("direto" or "razao") || mode == "razao" && type == "VTCC")
             throw new InvalidDataException("VTCC deve ser direto; os demais tipos podem ser diretos ou razão do volume anterior.");
-        if (models.Where((_, i) => i != index).Any(e => e.S("codigo") == id && e.S("tipo_volume", "VTCC") == type))
-            throw new InvalidDataException("Já existe um modelo com esse ID e tipo de volume.");
+        bool vigente = index < 0 || models[index].B("vigente", true);
         var model = index >= 0 ? models[index]!.DeepClone().AsObject() : new JsonObject();
         model["codigo"] = id;
         model["tipo_volume"] = type;
         model["modo_saida"] = mode;
+        model["vigente"] = vigente;
         model["b0"] = b0;
         model["b1"] = b1;
         model["b2"] = b2;
@@ -103,6 +103,10 @@ public static class ProjectModels
         }
         ProjectStore.ValidateCoefficients(model);
         ModelDefinition.Validate(model, false);
+        if (vigente)
+            foreach (var other in models.Where((_, i) => i != index))
+                if (other.S("codigo") == id && other.S("tipo_volume", "VTCC") == type)
+                    other!["vigente"] = false;
         if (index < 0)
             models.Add(model);
         else
@@ -262,6 +266,31 @@ public static class ProjectModels
         var models = project.Obj(growth ? "curvas_crescimento" : "volume").Arr("equacoes");
         Index(models, index);
         models.RemoveAt(index);
+    }
+
+    public static void SetVolumeVigency(JsonObject project, IEnumerable<int> indices, bool current)
+    {
+        var models = project.Obj("volume").Arr("equacoes");
+        int[] selected = indices.Distinct().ToArray();
+        if (selected.Length == 0)
+            throw new InvalidDataException("Selecione os modelos volumétricos que deseja alterar.");
+        foreach (int index in selected)
+            Index(models, index);
+        if (current && selected
+            .Select(index => (models[index].S("codigo"), models[index].S("tipo_volume", "VTCC")))
+            .Distinct()
+            .Count() != selected.Length)
+            throw new InvalidDataException("Selecione apenas uma versão por ID e tipo de volume para torná-las vigentes.");
+        foreach (int index in selected)
+        {
+            var selectedModel = models[index]!;
+            selectedModel["vigente"] = current;
+            if (!current) continue;
+            foreach (var other in models.Where((_, i) => i != index))
+                if (other.S("codigo") == selectedModel.S("codigo")
+                    && other.S("tipo_volume", "VTCC") == selectedModel.S("tipo_volume", "VTCC"))
+                    other!["vigente"] = false;
+        }
     }
 
     public static string[] RemoveFile(JsonObject project, int index)

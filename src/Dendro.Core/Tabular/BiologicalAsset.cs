@@ -94,7 +94,8 @@ public static class BiologicalAsset
         string linkOutput = UniqueHeader("AB_Vinculo");
         string originOutput = UniqueHeader("AB_Fonte");
         string methodOutput = UniqueHeader("AB_Metodo");
-        string[] headers = [.. target.Columns, .. outputFields, measurementOutput, linkOutput, originOutput, methodOutput];
+        string icvOutput = UniqueHeader("IcV");
+        string[] headers = [.. target.Columns, .. outputFields, measurementOutput, linkOutput, originOutput, methodOutput, icvOutput];
 
         var curves = new Dictionary<string, PreparedCurve>(StringComparer.OrdinalIgnoreCase);
         if (project)
@@ -264,9 +265,10 @@ public static class BiologicalAsset
                     bool model = project && options.UseModelWhenMissing && !valid;
                     object?[] result = [.. row, .. (valid ? match!.Values : new object?[fields.Length]),
                         match == null || model ? null : DateTime.FromOADate(match.Date).ToString("yyyy-MM-dd"), state,
-                        model ? "Curva de crescimento e produção" : resolved.Origin, model ? "Modelo direto" : valid ? "Última medição real" : "Sem cálculo",
+                        model ? "Curva de crescimento e produção" : resolved.Origin, model ? "Modelo direto" : valid ? "Última medição real" : "Sem cálculo", 1d,
                         .. new object?[project ? 3 + years.Length + ages.Length * 2 : 0]];
-                    int statusIndex = row.Length + fields.Length + 4;
+                    int icvIndex = row.Length + fields.Length + 4;
+                    int statusIndex = icvIndex + 1;
                     if (project)
                     {
                         result[statusIndex] = state;
@@ -311,9 +313,13 @@ public static class BiologicalAsset
                         double f1 = model ? 1 : Evaluate(curve, AgeYears(planted, match!.Date), siteIndex);
                         if (!double.IsFinite(f1) || f1 <= 0)
                         { invalidVolume++; result[statusIndex] = "Curva inválida na idade de medição"; return; }
+                        double icv = model ? 1 : y1 / f1;
+                        if (!double.IsFinite(icv) || icv <= 0)
+                        { invalidVolume++; result[statusIndex] = "IcV inválido"; return; }
+                        result[icvIndex] = icv;
                         if (result[^1] is double curveIma7)
                         {
-                            double ima7 = y1 * curveIma7 / f1;
+                            double ima7 = icv * curveIma7;
                             if (double.IsFinite(ima7) && ima7 >= 0) result[^2] = ima7;
                         }
                         if (model) modelOnly++;
@@ -324,7 +330,7 @@ public static class BiologicalAsset
                         {
                             if (years[index] < observation.Year || years[index] > options.ThroughYear && years[index] != observation.Year) continue;
                             double y = years[index] == observation.Year ? model ? Evaluate(curve, 1) : y1
-                                : y1 * Evaluate(curve, AgeYears(planted, Reference(years[index]).ToOADate()), siteIndex) / f1;
+                                : icv * Evaluate(curve, AgeYears(planted, Reference(years[index]).ToOADate()), siteIndex);
                             if (!double.IsFinite(y) || y < 0) continue;
                             result[statusIndex + 1 + index] = y;
                             if (model || years[index] > observation.Year) projected++;
@@ -334,7 +340,7 @@ public static class BiologicalAsset
                         {
                             DateTime anniversary = planting.AddYears(ages[index]);
                             if (anniversary > end) continue;
-                            double ima = y1 * Evaluate(curve, ages[index], siteIndex) / f1 / ages[index];
+                            double ima = icv * Evaluate(curve, ages[index], siteIndex) / ages[index];
                             if (!double.IsFinite(ima) || ima < 0) continue;
                             int column = statusIndex + 1 + years.Length + index * 2;
                             result[column] = ima;

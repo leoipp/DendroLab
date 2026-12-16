@@ -39,7 +39,7 @@ internal sealed class ProcessingReviewView : ScrollViewer
     private JsonObject? selected;
     private DataTable? template;
     private bool loading;
-    private readonly TextBlock versionHeading = Ui.Text("Selecione uma versão", 17);
+    private readonly TextBlock versionHeading = Ui.SectionTitle("Selecione uma versão");
     private readonly TextBlock versionOrigin = Ui.Text("");
     private readonly TextBlock pendingSummary = Ui.Text("");
     private readonly Dictionary<string, string> loadedFactors = new();

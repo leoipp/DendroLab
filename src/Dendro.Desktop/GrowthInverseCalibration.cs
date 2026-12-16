@@ -34,7 +34,7 @@ internal static class GrowthInverseCalibration
         Ui.Field(form, "Variável independente a resolver", variable);
 
         var guidePanel = new StackPanel { Visibility = Visibility.Collapsed };
-        var noGuideNotice = Ui.Text("Para comparar com as nove curvas, aplique-as e salve o gráfico com a curva-guia vigente. Gráficos antigos precisam ser atualizados uma vez para registrar a equação exata usada.", 12);
+        var noGuideNotice = Ui.Text("Para comparar com as curvas, aplique-as e salve o gráfico com a curva-guia vigente. Gráficos antigos precisam ser atualizados uma vez para registrar a equação exata usada.", 12);
         noGuideNotice.Visibility = Visibility.Collapsed;
         form.Children.Add(noGuideNotice);
         var guidePicker = Ui.Combo(guides.Select(guide => guide.Label).ToArray());
@@ -46,7 +46,7 @@ internal static class GrowthInverseCalibration
         var guideTable = new DataGrid { IsReadOnly = true, CanUserAddRows = false, AutoGenerateColumns = true, Height = 150 };
         if (guides.Length > 0)
         {
-            Ui.Section(guidePanel, "Valores de IS das nove curvas do gráfico");
+            Ui.Section(guidePanel, "Valores de IS das curvas do gráfico");
             Ui.Field(guidePanel, "Curva-guia salva", guidePicker);
             guidePanel.Children.Add(compareGuide);
             guidePanel.Children.Add(guideTable);
@@ -180,7 +180,7 @@ internal static class GrowthInverseCalibration
         });
         var close = Ui.Button("Fechar", () => { });
         var window = Ui.Dialog("Calibração inversa · crescimento e produção",
-            Ui.WithToolbar(Ui.Scroll(form), close, calculate), 800, 820);
+            Ui.WithFooter(Ui.Scroll(form), close, calculate), 800, 820);
         close.Click += (_, _) => window.Close();
         window.ShowDialog();
         return Task.CompletedTask;

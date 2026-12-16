@@ -37,7 +37,7 @@ internal sealed class RegressionCatalogView : ScrollViewer
         Background = System.Windows.Media.Brushes.White;
         var panel = Ui.Form();
         Content = panel;
-        panel.Children.Add(Ui.Text("Modelos de regressão", 22));
+        panel.Children.Add(Ui.ScreenTitle("Modelos de regressão"));
         Ui.AddHelp(panel, "Catálogo deste projeto. 1P, 2P e 3P indicam a quantidade de variáveis explicativas; use b0 a b7 conforme a fórmula.");
         for (int i = 0; i < 3; i++)
         {

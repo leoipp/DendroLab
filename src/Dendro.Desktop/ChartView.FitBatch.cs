@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using Dendro.Core.Regression;
 
 namespace Dendro.Desktop;
 
@@ -67,6 +68,12 @@ internal sealed partial class ChartView
         currentSourceBatch.IsEnabled = showCurrentBatch.IsChecked == true;
         showCurrentBatch.Checked += (_, _) => currentSourceBatch.IsEnabled = true;
         showCurrentBatch.Unchecked += (_, _) => currentSourceBatch.IsEnabled = false;
+        var saveBatchRegressions = new CheckBox
+        {
+            Content = "Salvar automaticamente os ajustes convergidos em Regressões salvas",
+            IsChecked = false,
+            Margin = new Thickness(2, 5, 2, 5),
+        };
 
         var count = Ui.Text("");
         var message = Ui.Text("");
@@ -117,6 +124,9 @@ internal sealed partial class ChartView
         form.Children.Add(showCurrentBatch);
         Ui.Field(form, "Catálogo", currentSourceBatch);
         Ui.AddHelp(form, "O nome de cada gráfico em Conteúdos deve corresponder ao ID do modelo. Em Regressão salva, usa-se a versão salva mais recente com ID ou nome correspondente.");
+        Ui.Section(form, "Salvar resultados");
+        form.Children.Add(saveBatchRegressions);
+        Ui.AddHelp(form, "Quando habilitado, cada ajuste convergido é salvo automaticamente em Regressões salvas para uso posterior em Aplicar regressões. O DENDRO gera IDs distintos usando gráfico, modelo, grupo e função objetivo.");
 
         Window? dialog = null;
         var cancel = Ui.Button("Cancelar", () => dialog!.DialogResult = false);
@@ -231,13 +241,83 @@ internal sealed partial class ChartView
 
         if (completed.Count == 0)
             throw new InvalidOperationException($"Nenhum gráfico foi ajustado. {failures} falha(s); consulte o Histórico.");
+        int savedRegressions = saveBatchRegressions.IsChecked == true
+            ? SaveBatchRegressions(completed)
+            : 0;
         for (int i = 0; i < completed.Count; i++)
         {
             cancellation.ThrowIfCancellationRequested();
             await owner.OpenChart(completed[i].S("path"), true, completed[i], false);
             owner.SetProgress(92 + (i + 1) * 8.0 / completed.Count);
         }
-        owner.StatusText.Text = $"Ajuste em lote concluído: {completed.Count} gráfico(s) aberto(s), {failures} falha(s).";
+        owner.StatusText.Text = $"Ajuste em lote concluído: {completed.Count} gráfico(s) aberto(s), {failures} falha(s)."
+            + (saveBatchRegressions.IsChecked == true ? $" {savedRegressions} regressão(ões) salva(s)." : "");
         owner.Log(owner.StatusText.Text);
+    }
+
+    private int SaveBatchRegressions(IEnumerable<JsonObject> charts)
+    {
+        var catalog = session.Meta.Arr(RegressionApplication.StorageKey);
+        RegressionApplication.ValidateCatalog(catalog);
+        var usedIds = catalog.OfType<JsonObject>().Select(model => model.S("id"))
+            .ToHashSet(StringComparer.Ordinal);
+        var additions = new List<JsonObject>();
+        foreach (var chart in charts)
+        {
+            if (chart["fits"] is not JsonArray fits) continue;
+            foreach (var fit in fits.OfType<JsonObject>().Where(RegressionApplication.CanSave))
+            {
+                string modelId = FitIdToken(fit.S("model_id", fit.S("model")), 16);
+                string group = FitIdToken(fit.S("group", "Global"), 10);
+                string objective = FitIdToken(fit.S("objective_id", "ols"), 8);
+                string baseId = $"{DefaultEquationId(chart, 24)}_{modelId}_{group}_{objective}";
+                string id = UniqueFitId(baseId, usedIds);
+                string groupName = fit.S("group") is "" or "Global" ? "" : $" · {fit.S("group")}";
+                string objectiveName = fit.S("objective_name") is { Length: > 0 } name ? $" · {name}" : "";
+                string savedName = $"{fit.S("model", "Modelo")}{groupName} · {chart.S("title", "Gráfico")}{objectiveName}";
+                if (savedName.Length > 120) savedName = savedName[..120].Trim();
+                var model = RegressionApplication.FromFit(chart, fit, savedName, id);
+                additions.Add(RegressionApplication.Write(model));
+            }
+        }
+        if (catalog.Count + additions.Count > 1000)
+            throw new InvalidOperationException($"O catálogo aceita até 1.000 regressões salvas; há {catalog.Count} e o lote geraria mais {additions.Count}.");
+        foreach (var model in additions) catalog.Add(model);
+        if (additions.Count > 0) session.Touch();
+        RegressionApplication.ValidateCatalog(catalog);
+        if (additions.Count == 0)
+            owner.Log("O ajuste em lote não produziu regressões convergidas para salvar.");
+        else
+            owner.Log($"{additions.Count:N0} regressão(ões) convergida(s) salva(s) automaticamente em Regressões salvas.");
+        return additions.Count;
+    }
+
+    private static string FitIdToken(string value, int maxLength)
+    {
+        var token = new System.Text.StringBuilder(maxLength);
+        bool separator = false;
+        foreach (char character in value)
+        {
+            if (char.IsAsciiLetterOrDigit(character))
+            {
+                if (separator && token.Length > 0 && token.Length < maxLength) token.Append('_');
+                separator = false;
+                if (token.Length < maxLength) token.Append(character);
+            }
+            else separator = true;
+        }
+        return token.Length == 0 ? "fit" : token.ToString().Trim('_');
+    }
+
+    private static string UniqueFitId(string baseId, HashSet<string> usedIds)
+    {
+        string candidate = baseId.Length <= 64 ? baseId : baseId[..64];
+        int suffix = 2;
+        while (!usedIds.Add(candidate))
+        {
+            string ending = "_" + suffix++;
+            candidate = baseId[..Math.Min(baseId.Length, 64 - ending.Length)] + ending;
+        }
+        return candidate;
     }
 }

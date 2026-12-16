@@ -92,6 +92,7 @@ internal sealed class BiologicalAssetView : ToolFormView
         Ui.Section(form,"Nome e gravação do resultado");
         Ui.Field(form,"Prefixo para as colunas trazidas",prefix);Ui.Field(form,"Nome da tabela de ativo biológico",name);
         Ui.AddHelp(form,"Gera uma única tabela com os dados da base, a última medição e uma coluna de volume por ano, em ordem crescente. O ano da medição recebe o volume observado; os anos seguintes usam a referência escolhida. A projeção parte da data real da medição e usa Y₂ = Y₁ × F(I₂)/F(I₁) na referência anual escolhida. Todas as projeções usam a última medição real como referência fixa, sem acumular projeções. O IMA(n) = [Y₁ × F(n)/F(I₁)] / n é calculado desde a idade 1, inclusive antes da medição, até a referência do ano final. A data de cada idade é o aniversário do plantio; cada idade tem seu valor e data na mesma linha.");
+        Ui.AddHelp(form,"Quando houver curva válida e volume observado, IcV = volume observado / valor estimado pela curva na idade da medição. Sem volume observado ou sem curva aplicável, IcV vale 1.");
         SetPrimaryAction(Ui.AsyncButton("Gerar ativo biológico",()=>owner.Execute(Run)));
         basis.SelectionChanged+=async(_,_)=>{if(!loading)await owner.Execute(()=>LoadTables(false));};
         processed.SelectionChanged+=async(_,_)=>{if(!loading)await owner.Execute(()=>LoadTables(true));};

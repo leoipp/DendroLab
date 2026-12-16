@@ -155,7 +155,7 @@ internal sealed class GrowthValidationView : ToolFormView
         }));
         actions.Children.Add(Ui.Button("Atualizar curvas disponíveis", Refresh));
         form.Children.Add(actions);
-        Ui.AddHelp(form, "Cada modelo começa em um gráfico separado. As nove opções de IS de um mesmo modelo e guia começam agrupadas para comparação; arraste curvas entre grupos para reorganizar os gráficos.");
+        Ui.AddHelp(form, "Cada modelo começa em um gráfico separado. As opções de IS de um mesmo modelo e guia começam agrupadas para comparação; arraste curvas entre grupos para reorganizar os gráficos.");
         Ui.Section(form,"Intervalo e cálculo");
         var ages = new Grid();
         ages.ColumnDefinitions.Add(new ColumnDefinition());
@@ -187,8 +187,8 @@ internal sealed class GrowthValidationView : ToolFormView
         siteIndexGuide.Visibility = hasSiteIndexCurves ? Visibility.Visible : Visibility.Collapsed;
         siteIndexNotice.Visibility = hasSiteIndexCurves && siteIndexGuides.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         siteIndexNotice.Text = siteIndexGuides.Length == 0
-            ? "Não há nove curvas-guia salvas com idade-base compatível. Reaplique as nove curvas em um gráfico e salve-o para disponibilizá-las aqui."
-            : "Ao escolher uma curva-guia, as equações com IS serão expandidas em até nove opções; marque quais deseja analisar.";
+            ? "Não há curvas-guia salvas com idade-base compatível. Aplique as curvas em um gráfico e salve-o para disponibilizá-las aqui."
+            : "Ao escolher uma curva-guia, as equações com IS serão expandidas em opções para cada curva salva; marque quais deseja analisar.";
         RefreshChoices();
     }
 

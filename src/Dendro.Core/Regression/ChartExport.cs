@@ -228,13 +228,45 @@ public static class ChartExport
                 Text(legendX+9,56,label,"start");legendX+=Math.Max(95,label.Length*8+25);
             }
         }
-        foreach(var tick in ChartTicks.Create(xmin,xmax,c.N("x_tick_step"),c.B("log_x")))
+        if (c.B("x_categorical") && c["x_categories"] is JsonArray xCategories)
+        {
+            int stride = Math.Max(1, (int)Math.Ceiling(xCategories.Count / 40d));
+            for (int i = 0; i < xCategories.Count; i += stride)
+            {
+                double coordinate = left + (i - xmin) / (xmax - xmin) * (right - left);
+                if (c.B("grid", true)) group.Add(new XElement(ns + "path", new XAttribute("d", $"M {F(coordinate)} {F(top)} V {F(bottom)}"), new XAttribute("stroke", "#e5ebf1")));
+                Text(coordinate, bottom + 25, xCategories[i]?.GetValue<string>() ?? "");
+            }
+            if (xCategories.Count > 0 && (xCategories.Count - 1) % stride != 0)
+            {
+                int i = xCategories.Count - 1;
+                double coordinate = left + (i - xmin) / (xmax - xmin) * (right - left);
+                Text(coordinate, bottom + 25, xCategories[i]?.GetValue<string>() ?? "");
+            }
+        }
+        else foreach(var tick in ChartTicks.Create(xmin,xmax,c.N("x_tick_step"),c.B("log_x")))
         {
             double coordinate=left+(tick.Position-xmin)/(xmax-xmin)*(right-left);
             if(c.B("grid",true))group.Add(new XElement(ns+"path",new XAttribute("d",$"M {F(coordinate)} {F(top)} V {F(bottom)}"),new XAttribute("stroke","#e5ebf1")));
             Text(coordinate,bottom+25,tick.Label);
         }
-        foreach(var tick in ChartTicks.Create(ymin,ymax,c.N("y_tick_step"),c.B("log_y")))
+        if (c.B("y_categorical") && c["y_categories"] is JsonArray yCategories)
+        {
+            int stride = Math.Max(1, (int)Math.Ceiling(yCategories.Count / 40d));
+            for (int i = 0; i < yCategories.Count; i += stride)
+            {
+                double coordinate = bottom - (i - ymin) / (ymax - ymin) * (bottom - top);
+                if (c.B("grid", true)) group.Add(new XElement(ns + "path", new XAttribute("d", $"M {F(left)} {F(coordinate)} H {F(right)}"), new XAttribute("stroke", "#e5ebf1")));
+                Text(left - 10, coordinate + 5, yCategories[i]?.GetValue<string>() ?? "", "end");
+            }
+            if (yCategories.Count > 0 && (yCategories.Count - 1) % stride != 0)
+            {
+                int i = yCategories.Count - 1;
+                double coordinate = bottom - (i - ymin) / (ymax - ymin) * (bottom - top);
+                Text(left - 10, coordinate + 5, yCategories[i]?.GetValue<string>() ?? "", "end");
+            }
+        }
+        else foreach(var tick in ChartTicks.Create(ymin,ymax,c.N("y_tick_step"),c.B("log_y")))
         {
             double coordinate=bottom-(tick.Position-ymin)/(ymax-ymin)*(bottom-top);
             if(c.B("grid",true))group.Add(new XElement(ns+"path",new XAttribute("d",$"M {F(left)} {F(coordinate)} H {F(right)}"),new XAttribute("stroke","#e5ebf1")));

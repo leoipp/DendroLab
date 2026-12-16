@@ -19,14 +19,11 @@ internal sealed partial class ChartView
         AddAxis(form, filterX);
         AddAxis(form, filterY);
 
-        var footer = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
         var body = new DockPanel();
-        DockPanel.SetDock(footer, Dock.Bottom);
-        body.Children.Add(footer);
-        body.Children.Add(Ui.Scroll(form));
-        var dialog = Ui.Dialog("Filtrar dados do gráfico", body, 560, 440);
-        footer.Children.Add(Ui.Button("Cancelar", () => dialog.DialogResult = false));
-        footer.Children.Add(Ui.Button("Limpar filtros", () =>
+        Window? dialog = null;
+        var cancel = Ui.Button("Cancelar", () => { });
+        cancel.IsCancel = true;
+        var clear = Ui.Button("Limpar filtros", () =>
         {
             foreach (var axis in new[] { filterX, filterY })
             {
@@ -34,8 +31,8 @@ internal sealed partial class ChartView
                 axis.Minimum.Clear();
                 axis.Maximum.Clear();
             }
-        }));
-        footer.Children.Add(Ui.Button("Aplicar", () =>
+        });
+        var apply = Ui.Button("Aplicar", () =>
         {
             var next = config.DeepClone().AsObject();
             SaveAxis(next, filterX, "x");
@@ -43,8 +40,15 @@ internal sealed partial class ChartView
             config = next;
             UpdateAxisFilterButton();
             MarkChartModified();
-            dialog.DialogResult = true;
-        }, Ui.ActionEmphasis.Primary));
+            dialog!.DialogResult = true;
+        });
+        var footer = Ui.ActionFooter(cancel, clear, apply);
+        DockPanel.SetDock(footer, Dock.Bottom);
+        body.Children.Add(footer);
+        body.Children.Add(Ui.Scroll(form));
+        dialog = Ui.Dialog("Filtrar dados do gráfico", body, 560, 440);
+        cancel.Click += (_, _) => dialog.DialogResult = false;
+        Ui.StyleAction(apply, Ui.ActionEmphasis.Primary);
         dialog.ShowDialog();
 
         AxisFilter Axis(string axis, string key)

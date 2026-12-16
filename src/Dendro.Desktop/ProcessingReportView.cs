@@ -33,7 +33,7 @@ internal sealed class ProcessingReportView : DockPanel
     private StackPanel Header(string title)
     {
         Background = Brushes.White;
-        var header = Ui.Form(); header.Children.Add(Ui.Text(title, 22));
+        var header = Ui.Form(); header.Children.Add(Ui.ScreenTitle(title));
         SetDock(header, Dock.Top); Children.Add(header);
         Children.Add(tabs);
         tabs.Items.Add(new TabItem { Header = "Informações", Content = Ui.Scroll(information) });

@@ -27,18 +27,10 @@ internal static class ExcelSelectionDialog
         DockPanel.SetDock(form, Dock.Top);
         layout.Children.Add(form);
         layout.Children.Add(area);
-        var buttons = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-        };
         var accept = Ui.Button("Usar esta worksheet", () => { });
-        buttons.Children.Add(accept);
         var cancel = Ui.Button("Cancelar", () => { });
-        buttons.Children.Add(cancel);
-        DockPanel.SetDock(buttons, Dock.Bottom);
-        layout.Children.Insert(0, buttons);
-        var window = Ui.Dialog("Selecionar worksheet e cabeçalho", layout, 1000, 720);
+        cancel.IsCancel = true;
+        var window = Ui.Dialog("Selecionar worksheet e cabeçalho", Ui.WithFooter(layout, cancel, accept), 1000, 720);
         window.Owner = owner;
         bool accepted = false;
         int revision = 0;

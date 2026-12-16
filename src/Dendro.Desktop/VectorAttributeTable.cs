@@ -244,7 +244,7 @@ internal sealed class VectorAttributeTable : DockPanel, IContextRibbonActions
         form.Children.Add(Ui.Text("Nome (até 10 caracteres)")); form.Children.Add(name);
         form.Children.Add(Ui.Text("Tipo")); form.Children.Add(type);
         var accept = Ui.Button("Adicionar", () => { });
-        var dialog = Ui.Dialog("Adicionar campo", Ui.WithToolbar(form, accept), 440, 300);
+        var dialog = Ui.Dialog("Adicionar campo", Ui.WithFooter(form, accept), 440, 300);
         accept.Click += (_, _) =>
         {
             try { char fieldType = type.SelectedIndex switch { 1 => 'N', 2 => 'D', _ => 'C' }; dbf.AddField(name.Text.Trim(), fieldType);
@@ -283,7 +283,7 @@ internal sealed class VectorAttributeTable : DockPanel, IContextRibbonActions
         form.Children.Add(Ui.Text("Expressão · use [Nome da coluna], +, -, *, /, & e DIAS/MESES/ANOS(data inicial; data final)")); form.Children.Add(expression);
         form.Children.Add(Ui.Text("Exemplos: [Altura] * [DAP] / 100 · DIAS([Plantio]; [Colheita]) · MESES([Plantio]; [Colheita]) · ANOS([Plantio]; [Colheita])"));
         var accept = Ui.Button("Calcular", () => { });
-        var dialog = Ui.Dialog("Calcular nova coluna", Ui.WithToolbar(Ui.Scroll(form), accept), 650, 430);
+        var dialog = Ui.Dialog("Calcular nova coluna", Ui.WithFooter(Ui.Scroll(form), accept), 650, 430);
         accept.Click += async (_, _) =>
         {
             accept.IsEnabled=false;string caption=accept.Content?.ToString()??"Calcular";accept.Content="Calculando…";

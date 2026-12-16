@@ -171,12 +171,17 @@ internal static class ChartVisualDialog
         RefreshPreview();
         var layout = new Grid { Background = Brushes.White }; layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(370) }); layout.ColumnDefinitions.Add(new ColumnDefinition());
         layout.Children.Add(tabs); Grid.SetColumn(previewPanel, 1); layout.Children.Add(previewPanel);
-        var footer = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(10) };
+        Window? window = null;
+        var cancel = Ui.Button("Cancelar", () => window!.DialogResult = false); cancel.IsCancel = true;
+        var apply = Ui.Button("Aplicar", () =>
+        {
+            try { Read(); window!.DialogResult = true; }
+            catch (Exception ex) { error.Text = ex.Message; }
+        });
+        var footer = Ui.ActionFooter(cancel, apply);
         var body = new DockPanel { Background = Brushes.White }; DockPanel.SetDock(footer, Dock.Bottom); body.Children.Add(footer);
-        DockPanel.SetDock(error, Dock.Bottom); body.Children.Add(error); body.Children.Add(layout);
-        var window = Ui.Dialog("Configurações visuais do gráfico", body, 1180, 760);
-        footer.Children.Add(Ui.Button("Cancelar", () => window.DialogResult = false));
-        footer.Children.Add(Ui.Button("Aplicar", () => { try { Read(); window.DialogResult = true; } catch (Exception ex) { error.Text = ex.Message; } }));
+        DockPanel.SetDock(error, Dock.Bottom); body.Children.Add(error); body.Children.Add(Ui.Scroll(layout));
+        window = Ui.Dialog("Configurações visuais do gráfico", body, 1180, 760);
         bool? accepted = window.ShowDialog(); timer.Stop();
         if (draft.S("title") != original.S("title")) draft.Remove("title_pattern");
         return accepted == true ? draft : null;

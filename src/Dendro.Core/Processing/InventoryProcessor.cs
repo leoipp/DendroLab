@@ -213,7 +213,7 @@ public sealed class InventoryProcessor
         var allEquations = cfg["volume"]!["equacoes"]!.AsArray();
         var equationsByType = ModelDefinition.VolumeTypes.ToDictionary(
             type => type,
-            type => allEquations.Where(e => e.S("tipo_volume", "VTCC") == type).ToArray(),
+            type => allEquations.Where(e => e.S("tipo_volume", "VTCC") == type && e.B("vigente", true)).ToArray(),
             StringComparer.Ordinal);
         string[] activeVolumeTypes = ModelDefinition.VolumeTypes.Where(type => equationsByType[type].Length > 0).ToArray();
         if (activeVolumeTypes.Length == 0)
@@ -539,8 +539,7 @@ public sealed class InventoryProcessor
             : new HashSet<string>(StringComparer.Ordinal);
         int calcFallbackFlag = retainCalculationRows && fallbackFlag >= 0 ? calc.Ensure(RegistryAgeFallback.FlagColumn) : -1;
         int calcFallbackDate = retainCalculationRows && fallbackFlag >= 0 ? calc.Ensure(RegistryAgeFallback.DateColumn) : -1;
-        double factor = versioned ? 1 : cfg["volume"].N("fator", 1),
-            ageLimit = cfg["volume"].N("idade_limite_equacao_geral", 15);
+        double factor = versioned ? 1 : cfg["volume"].N("fator", 1);
         var modelsByType = ModelDefinition.VolumeTypes.ToDictionary(
             type => type,
             type => equationsByType[type].ToDictionary(e => e.S("codigo"), e => e!, StringComparer.Ordinal),
@@ -642,8 +641,8 @@ public sealed class InventoryProcessor
                 dap = 0;
                 h = 0;
             }
-            string code = InventoryMath.EquationCode(lot, age, ageLimit),
-                curve = InventoryMath.EquationCode(lot, 0);
+            string code = VolumeCodeRules.Resolve(lot, age, cfg.Obj("volume")),
+                curve = VolumeCodeRules.Resolve(lot, 0, cfg.Obj("volume"));
             var t = new Tree(
                 r,
                 rr,

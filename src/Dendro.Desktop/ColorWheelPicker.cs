@@ -58,11 +58,10 @@ internal static class ColorWheelPicker
         brightness.ValueChanged += (_, _) => Update(); Update();
         var form = Ui.Form(); form.Children.Add(canvas);
         Ui.Field(form, "Luminosidade", brightness); form.Children.Add(preview);
-        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        var body = new DockPanel(); DockPanel.SetDock(actions, Dock.Bottom); body.Children.Add(actions); body.Children.Add(form);
-        var dialog = Ui.Dialog("Cor da bolha", body, 480, 480);
-        actions.Children.Add(Ui.Button("Cancelar", () => dialog.DialogResult = false));
-        actions.Children.Add(Ui.Button("Selecionar", () => dialog.DialogResult = true));
+        Window? dialog = null;
+        var cancel = Ui.Button("Cancelar", () => dialog!.DialogResult = false); cancel.IsCancel = true;
+        var select = Ui.Button("Selecionar", () => dialog!.DialogResult = true);
+        dialog = Ui.Dialog("Cor da bolha", Ui.WithFooter(form, cancel, select), 480, 480);
         return dialog.ShowDialog() == true ? $"#{current.R:X2}{current.G:X2}{current.B:X2}" : null;
     }
 }

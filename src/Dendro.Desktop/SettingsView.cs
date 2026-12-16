@@ -1,6 +1,8 @@
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using Dendro.Core;
+using Dendro.Core.Configuration;
 
 namespace Dendro.Desktop;
 
@@ -56,14 +58,40 @@ internal static class SettingsView
             var entry in copy.Obj("volume").Where(k => k.Key != "equacoes" && k.Key != "fator")
         )
             volumeOptions[entry.Key] = entry.Value?.DeepClone();
-        var volumeEditor = new StructuredEditor(volumeOptions);
+        var volumeEditor = new StructuredEditor(volumeOptions, "volume");
+        var volumeForm = (Panel)volumeEditor.Content;
+        Ui.Section(volumeForm, "Prévia do código aplicado");
+        Ui.AddHelp(volumeForm, "Informe um Lote e uma idade de exemplo para conferir o ID que será procurado no catálogo. A prévia também mostra quais tipos de volume têm modelos vigentes para esse ID.");
+        var lotSample = Ui.Input();
+        var ageSample = Ui.Input("10");
+        Ui.Field(volumeForm, "Lote de exemplo", lotSample);
+        Ui.Field(volumeForm, "Idade da árvore (anos)", ageSample);
+        var previewResult = Ui.Text("Informe um Lote e clique em Simular.", 12);
+        volumeForm.Children.Add(Ui.Button("Simular código", () =>
+        {
+            try
+            {
+                double age = Ui.Number(ageSample.Text);
+                if (!double.IsFinite(age) || age < 0) throw new InvalidOperationException("Informe uma idade não negativa.");
+                var rules = volumeEditor.Read().AsObject();
+                string code = VolumeCodeRules.Resolve(lotSample.Text, age, rules);
+                var equations = copy.Obj("volume").Arr("equacoes").OfType<JsonObject>()
+                    .Where(model => model.S("codigo") == code && model.B("vigente", true))
+                    .Select(model => model.S("tipo_volume", "VTCC"))
+                    .Distinct(StringComparer.Ordinal).OrderBy(type => Array.IndexOf(ModelDefinition.VolumeTypes, type)).ToArray();
+                string missing = string.Join(", ", ModelDefinition.VolumeTypes.Except(equations, StringComparer.Ordinal));
+                previewResult.Text = $"EQ_COD = {code} · vigentes: {(equations.Length == 0 ? "nenhum" : string.Join(", ", equations))} · sem modelo: {(missing.Length == 0 ? "nenhum" : missing)}";
+            }
+            catch (Exception ex) { Ui.Error(ex); }
+        }));
+        volumeForm.Children.Add(previewResult);
         tabs.Items.Add(new TabItem { Header = "Regras de volumetria", Content = volumeEditor });
         var regressions = new RegressionCatalogView(copy);
         tabs.Items.Add(new TabItem { Header = "Modelos de regressão", Content = regressions });
         var taperEquations = new TaperEquationCatalogEditor(copy);
         tabs.Items.Add(new TabItem { Header = "Equações de taper", Content = taperEquations });
         var satelliteSettings = new StackPanel { Margin = new Thickness(18) };
-        satelliteSettings.Children.Add(Ui.Text("Acesso a imagens NOAA", 18));
+        satelliteSettings.Children.Add(Ui.SectionTitle("Acesso a imagens NOAA"));
         Ui.AddHelp(satelliteSettings, "Os serviços públicos de NDVI usados pelo DendroLab não exigem chave. Se você recebeu um token específico para o ImageServer NOAA, ele fica criptografado pelo Windows neste usuário e não é salvo no arquivo do projeto. Tokens de outros produtos NOAA, como Climate Data Online, não autenticam esse serviço de imagens.");
         var noaaKey = new PasswordBox { Password = WindowsCredentialStore.ReadNoaaToken(), Margin = new Thickness(0, 8, 0, 8), MaxLength = 4096 };
         Ui.Field(satelliteSettings, "Token do ImageServer NOAA (opcional)", noaaKey);
@@ -82,7 +110,7 @@ internal static class SettingsView
         keyActions.Children.Add(saveNoaaKey);
         keyActions.Children.Add(removeNoaaKey);
         satelliteSettings.Children.Add(keyActions);
-        satelliteSettings.Children.Add(Ui.Text("Copernicus Data Space · Sentinel‑2", 18));
+        satelliteSettings.Children.Add(Ui.SectionTitle("Copernicus Data Space · Sentinel‑2"));
         Ui.AddHelp(satelliteSettings, "Crie um OAuth Client no painel Sentinel Hub da sua conta Copernicus Data Space e informe Client ID e Client Secret. As credenciais são protegidas pelo Windows para este usuário e não entram no arquivo do projeto. O token OAuth é obtido automaticamente e renovado quando necessário.");
         var copernicusCredentials = WindowsCredentialStore.ReadCopernicusCredentials();
         var copernicusClientId = Ui.Input(copernicusCredentials?.ClientId ?? "");

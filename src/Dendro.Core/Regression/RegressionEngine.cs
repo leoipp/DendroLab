@@ -136,6 +136,9 @@ public sealed class RegressionEngine
             .Select(n => (int)JsonExtensions.Number(n))
             .ToHashSet();
         var points = new List<ChartPoint>();
+        bool? categoricalX = null, categoricalY = null;
+        var xCategories = new Dictionary<string, int>(StringComparer.Ordinal);
+        var yCategories = new Dictionary<string, int>(StringComparer.Ordinal);
         int row = 1;
         foreach (var values in rows)
         {
@@ -148,10 +151,21 @@ public sealed class RegressionEngine
                 row++;
                 continue;
             }
-            double x = Number(values, xcs[0]),
+            object? rawX = Cell(values, xcs[0]), rawY = Cell(values, yc);
+            if (categoricalX is null && HasValue(rawX))
+            {
+                categoricalX = rawX is string;
+                if (categoricalX == true) DisableNumericAxis(true);
+            }
+            if (categoricalY is null && HasValue(rawY))
+            {
+                categoricalY = rawY is string;
+                if (categoricalY == true) DisableNumericAxis(false);
+            }
+            double x = categoricalX == true ? Category(rawX, xCategories) : NumberCell(rawX),
                 x2 = xcs.Length > 1 ? Number(values, xcs[1]) : double.NaN,
                 x3 = xcs.Length > 2 ? Number(values, xcs[2]) : double.NaN,
-                y = Number(values, yc);
+                y = categoricalY == true ? Category(rawY, yCategories) : NumberCell(rawY);
             if (
                 !double.IsFinite(x)
                 || (xcs.Length > 1 && !double.IsFinite(x2))
@@ -177,6 +191,15 @@ public sealed class RegressionEngine
                 ProjectionY2: projectionY2Column >= 0 ? Number(values, projectionY2Column) : double.NaN));
             row++;
         }
+        bool isCategoricalX = categoricalX == true, isCategoricalY = categoricalY == true;
+        string[] xCategoryLabels = CompactCategories(xCategories, points, isCategoricalX, true);
+        string[] yCategoryLabels = CompactCategories(yCategories, points, isCategoricalY, false);
+        chart["x_categorical"] = isCategoricalX;
+        chart["y_categorical"] = isCategoricalY;
+        chart["x_categories"] = new JsonArray(xCategoryLabels.Select(label => (JsonNode?)JsonValue.Create(label)).ToArray());
+        chart["y_categories"] = new JsonArray(yCategoryLabels.Select(label => (JsonNode?)JsonValue.Create(label)).ToArray());
+        if (model is not null && (isCategoricalX || isCategoricalY))
+            throw new InvalidDataException("Ajuste de regressão requer eixos X e Y numéricos; use os campos textuais apenas para agrupar o gráfico.");
         if (points.Count == 0)
             throw new InvalidDataException(
                 filtered > 0
@@ -194,7 +217,7 @@ public sealed class RegressionEngine
             foreach(string group in groups)if(colors[group]==null){string candidate;do{candidate=ChartPalette.At(next++);}while(!used.Add(candidate));colors[group]=candidate;}
             chart["group_colors"]=colors;
         }
-        string signature = Signature(points);
+        string signature = Signature(points, xCategoryLabels, yCategoryLabels);
         if (chart.S("fit_signature") != signature)
             foreach (
                 string key in new[]
@@ -427,7 +450,11 @@ public sealed class RegressionEngine
 
         static double Number(object?[] values, int column)
         {
-            object? cell = Cell(values, column);
+            return NumberCell(Cell(values, column));
+        }
+
+        static double NumberCell(object? cell)
+        {
             if (cell is double d) return d;
             if (cell is int i) return i;
             if (cell is long l) return l;
@@ -435,9 +462,49 @@ public sealed class RegressionEngine
                 System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out double number) ? number : double.NaN;
         }
+
+        static bool HasValue(object? value) => TableCursor.Text(value).Trim().Length > 0;
+
+        static double Category(object? value, Dictionary<string, int> categories)
+        {
+            string label = TableCursor.Text(value).Trim();
+            if (label.Length == 0) return double.NaN;
+            if (!categories.TryGetValue(label, out int position))
+                categories.Add(label, position = categories.Count);
+            return position;
+        }
+
+        static string[] CompactCategories(Dictionary<string, int> categories, List<ChartPoint> points, bool categorical, bool x)
+        {
+            if (!categorical) return [];
+            var used = points.Select(point => (int)(x ? point.X : point.Y)).ToHashSet();
+            var entries = categories.OrderBy(pair => pair.Value).Where(pair => used.Contains(pair.Value)).ToArray();
+            var remap = entries.Select((entry, index) => (entry.Value, index)).ToDictionary(item => item.Value, item => item.index);
+            for (int i = 0; i < points.Count; i++)
+            {
+                ChartPoint point = points[i];
+                points[i] = x
+                    ? point with { X = remap[(int)point.X] }
+                    : point with { Y = remap[(int)point.Y] };
+            }
+            return entries.Select(entry => entry.Key).ToArray();
+        }
+
+        void DisableNumericAxis(bool x)
+        {
+            string axis = x ? "x" : "y";
+            chart["log_" + axis] = false;
+            foreach (string suffix in new[] { "min", "max", "_tick_step" }) chart.Remove(axis + suffix);
+            chart.Remove("filter_" + axis + "_min");
+            chart.Remove("filter_" + axis + "_max");
+            if (x) { xFilterMin = double.NegativeInfinity; xFilterMax = double.PositiveInfinity; }
+            else { yFilterMin = double.NegativeInfinity; yFilterMax = double.PositiveInfinity; }
+            chart.Remove("reference_lines");
+            chart.Remove("reference_curves");
+        }
     }
 
-    private static string Signature(IEnumerable<ChartPoint> points)
+    private static string Signature(IEnumerable<ChartPoint> points, IEnumerable<string> xCategories, IEnumerable<string> yCategories)
     {
         ulong hash = 14695981039346656037;
         var groupBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -449,6 +516,11 @@ public sealed class RegressionEngine
                 hash *= 1099511628211;
             }
         }
+        Bytes(Encoding.UTF8.GetBytes("\0x\0"));
+        foreach (string label in xCategories) Bytes(Encoding.UTF8.GetBytes(label + "\0"));
+        Bytes(Encoding.UTF8.GetBytes("\0y\0"));
+        foreach (string label in yCategories)
+            Bytes(Encoding.UTF8.GetBytes(label + "\0"));
         foreach (var p in points)
         {
             AddLong((ulong)BitConverter.DoubleToInt64Bits(p.X));
@@ -641,9 +713,168 @@ public sealed class RegressionEngine
     private static JsonObject Fit(ChartPoint[] sourcePoints, RegressionFamily definition, int side,
         string objectiveId = "ols", double weightExponent = 1, IReadOnlyList<double[]>? warmStarts = null)
     {
-        if (definition.Id != GadaInternalId && IsGadaChapmanRichards(definition))
-            return FitGadaChapmanRichards(sourcePoints, definition, side, objectiveId, weightExponent, warmStarts);
-        return FitCore(sourcePoints, definition, side, objectiveId, weightExponent, warmStarts);
+        var result = definition.Id != GadaInternalId && IsGadaChapmanRichards(definition)
+            ? FitGadaChapmanRichards(sourcePoints, definition, side, objectiveId, weightExponent, warmStarts)
+            : FitCore(sourcePoints, definition, side, objectiveId, weightExponent, warmStarts);
+        if (definition.Id != GadaInternalId)
+            AddParameterInference(result, sourcePoints, definition, side, objectiveId, weightExponent);
+        return result;
+    }
+
+    /// <summary>
+    /// Asymptotic (linearized) inference for the fitted coefficients: standard errors, coefficient of
+    /// variation, t values and the correlation matrix, from Cov(b) = s² (JᵀJ)⁻¹ evaluated at the solution,
+    /// with J the Jacobian of the objective residuals and s² = SQR / (n − p).
+    /// Remeasured plots are treated as independent observations, so the errors are optimistic in that case.
+    /// </summary>
+    private static void AddParameterInference(JsonObject result, ChartPoint[] sourcePoints, RegressionFamily definition,
+        int side, string objectiveId, double weightExponent)
+    {
+        const double CvWarningPercent = 20, CorrelationWarning = .99;
+        int k = definition.Parameters;
+        for (int j = 0; j < k; j++)
+        {
+            result["se_b" + j] = null;
+            result["cv_b" + j] = null;
+            result["t_b" + j] = null;
+        }
+        result["correlation"] = null;
+        result["max_abs_correlation"] = null;
+        result["max_cv_pct"] = null;
+        result["inference_df"] = null;
+        result["inference_warnings"] = new JsonArray();
+        result["inference_status"] = "NÃO CALCULADA";
+        void Fail(string reason) => result["inference_status"] = reason;
+        if (side != 0) { Fail("NÃO SE APLICA À FRONTEIRA"); return; }
+        if (!result.B("converged") || result.S("diagnostic_status") == "SOLUÇÃO DEGENERADA") { Fail("AJUSTE NÃO CONVERGENTE"); return; }
+        var b = new double[MaximumParameters];
+        for (int j = 0; j < k; j++) b[j] = result.N("b" + j, double.NaN);
+        if (b.Take(k).Any(value => !double.IsFinite(value))) { Fail("COEFICIENTES INVÁLIDOS"); return; }
+        double scale = objectiveId == "projection"
+            ? sourcePoints.SelectMany(p => new[] { Math.Abs(p.ProjectionY1), Math.Abs(p.ProjectionY2) }).Where(double.IsFinite).DefaultIfEmpty(1).Max()
+            : sourcePoints.Select(p => Math.Abs(p.Y)).Where(double.IsFinite).DefaultIfEmpty(1).Max();
+        double tolerance = Math.Max(1, scale) * DomainTolerance;
+        var points = sourcePoints.Where(point => ObjectiveDomainValid(point, objectiveId, weightExponent, tolerance)).ToArray();
+        int n = points.Length, df = n - k;
+        if (df <= 0) { Fail("GRAUS DE LIBERDADE INSUFICIENTES"); return; }
+        Formula formula;
+        try { formula = new Formula(definition.Formula, FormulaSymbols(k)); }
+        catch (Exception) { Fail("FÓRMULA INVÁLIDA"); return; }
+        double Predict(double[] c, ChartPoint point, double x) => formula.Evaluate(symbol => symbol switch
+        {
+            "x" or "x1" or "t" => x,
+            "x2" => point.Input(1),
+            "x3" => point.Input(2),
+            _ => c[int.Parse(symbol.AsSpan(1), System.Globalization.CultureInfo.InvariantCulture)],
+        });
+        double Residual(double[] c, ChartPoint point)
+        {
+            double predicted, observed;
+            if (objectiveId == "projection")
+            {
+                double initial = Predict(c, point, point.X), future = Predict(c, point, point.ProjectionI2);
+                if (!double.IsFinite(initial) || initial <= tolerance || !double.IsFinite(future) || future < 0) return double.NaN;
+                predicted = point.ProjectionY1 * future / initial;
+                observed = point.ProjectionY2;
+            }
+            else
+            {
+                predicted = Predict(c, point, point.X);
+                observed = point.Y;
+            }
+            if (!double.IsFinite(predicted)) return double.NaN;
+            double residual = observed - predicted;
+            return objectiveId switch
+            {
+                "ols" or "projection" => residual,
+                "wls" => residual / Math.Sqrt(Math.Pow(point.Y, weightExponent)),
+                "relative" => residual / point.Y,
+                "log" when predicted > tolerance => Math.Log(point.Y) - Math.Log(predicted),
+                _ => double.NaN,
+            };
+        }
+        var information = new double[k, k];
+        var row = new double[k];
+        var shifted = (double[])b.Clone();
+        double sse = 0;
+        foreach (var point in points)
+        {
+            double residual = Residual(b, point);
+            if (!double.IsFinite(residual)) { Fail("RESÍDUO NÃO FINITO"); return; }
+            sse += residual * residual;
+            for (int j = 0; j < k; j++)
+            {
+                double original = b[j], delta = 1e-5 * Math.Max(Math.Abs(original), 1e-6);
+                shifted[j] = original + delta;
+                double up = Residual(shifted, point);
+                shifted[j] = original - delta;
+                double down = Residual(shifted, point);
+                shifted[j] = original;
+                row[j] = (up - down) / (2 * delta);
+                if (!double.IsFinite(row[j])) { Fail("JACOBIANA NÃO FINITA"); return; }
+            }
+            for (int j = 0; j < k; j++)
+                for (int h = 0; h < k; h++)
+                    information[j, h] += row[j] * row[h];
+        }
+        // Scale JᵀJ to unit diagonal before inverting, so parameters of very different magnitudes
+        // (e.g. assíntota ~300 and taxa ~0,01) do not make the solve fail for numerical reasons.
+        var norm = new double[k];
+        for (int j = 0; j < k; j++)
+        {
+            norm[j] = Math.Sqrt(information[j, j]);
+            if (!double.IsFinite(norm[j]) || norm[j] <= 0) { Fail($"b{j} SEM EFEITO NAS PREDIÇÕES"); return; }
+        }
+        var scaled = new double[k, k];
+        for (int j = 0; j < k; j++)
+            for (int h = 0; h < k; h++)
+                scaled[j, h] = information[j, h] / (norm[j] * norm[h]);
+        var inverse = new double[k, k];
+        for (int col = 0; col < k; col++)
+        {
+            var unit = new double[k];
+            unit[col] = 1;
+            if (!InventoryMath.Solve(scaled, unit, out var solution)) { Fail("MATRIZ SINGULAR (PARÂMETROS NÃO IDENTIFICÁVEIS)"); return; }
+            for (int j = 0; j < k; j++) inverse[j, col] = solution[j];
+        }
+        double variance = sse / df;
+        var warnings = new JsonArray();
+        double maxCv = 0, maxCorrelation = 0;
+        for (int j = 0; j < k; j++)
+        {
+            double se = Math.Sqrt(Math.Max(variance * inverse[j, j], 0)) / norm[j];
+            double cv = b[j] != 0 ? 100 * se / Math.Abs(b[j]) : double.PositiveInfinity;
+            result["se_b" + j] = JsonExtensions.Finite(se);
+            result["cv_b" + j] = JsonExtensions.Finite(Math.Round(cv, 2));
+            result["t_b" + j] = se > 0 ? JsonExtensions.Finite(b[j] / se) : null;
+            if (double.IsFinite(cv)) maxCv = Math.Max(maxCv, cv); else maxCv = double.PositiveInfinity;
+            if (cv > CvWarningPercent)
+                warnings.Add($"b{j} com CV de {(double.IsFinite(cv) ? cv.ToString("0.#", System.Globalization.CultureInfo.CurrentCulture) + "%" : "indefinido")}: coeficiente pouco determinado pelos dados.");
+        }
+        var correlation = new JsonArray();
+        for (int j = 0; j < k; j++)
+        {
+            var line = new JsonArray();
+            for (int h = 0; h < k; h++)
+            {
+                double denominator = Math.Sqrt(inverse[j, j] * inverse[h, h]);
+                double r = denominator > 0 ? Math.Clamp(inverse[j, h] / denominator, -1, 1) : double.NaN;
+                line.Add(JsonExtensions.Finite(Math.Round(r, 4)));
+                if (h > j && double.IsFinite(r))
+                {
+                    maxCorrelation = Math.Max(maxCorrelation, Math.Abs(r));
+                    if (Math.Abs(r) > CorrelationWarning)
+                        warnings.Add($"Correlação entre b{j} e b{h} de {r.ToString("0.###", System.Globalization.CultureInfo.CurrentCulture)}: parâmetros quase redundantes.");
+                }
+            }
+            correlation.Add(line);
+        }
+        result["correlation"] = correlation;
+        result["max_abs_correlation"] = JsonExtensions.Finite(Math.Round(maxCorrelation, 4));
+        result["max_cv_pct"] = JsonExtensions.Finite(Math.Round(maxCv, 2));
+        result["inference_df"] = df;
+        result["inference_warnings"] = warnings;
+        result["inference_status"] = warnings.Count == 0 ? "OK" : "ALERTA";
     }
 
     private static bool IsGadaChapmanRichards(RegressionFamily definition)

@@ -53,7 +53,7 @@ internal sealed class IntegratedCleaningDocument : DockPanel, IDisposable
             var body=new DockPanel();var legend=PlotLegend.Create(config,data);SetDock(legend,Dock.Top);body.Children.Add(legend);body.Children.Add(plot);
             cards.Children.Add(new Border{Child=body,Height=350,Margin=new Thickness(4),BorderThickness=new Thickness(1),BorderBrush=new SolidColorBrush(Color.FromRgb(213,223,233)),CornerRadius=new CornerRadius(8),Background=Brushes.White});
         }
-        Children.Add(new ScrollViewer{Content=cards,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});UpdateStatus();
+        Children.Add(new ScrollViewer{Content=cards,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto});UpdateStatus();
     }
 
     private void Select(int[] rows)
@@ -72,7 +72,8 @@ internal sealed class IntegratedCleaningDocument : DockPanel, IDisposable
     private void RefreshPlots(){foreach(var plot in plots)plot.Data=plot.Data;UpdateStatus();}
     private void UpdateStatus()
     {
-        status.Text=$"{Cleaning.RowCount:N0} originais · {Cleaning.RowCount-Cleaning.RemovedCount:N0} mantidas · {Cleaning.RemovedCount:N0} removidas · {selected.Length:N0} selecionadas";
+        string integrated=Cleaning.IntegratedLevelCount>0?$" · {Cleaning.IntegratedRemovedCount:N0} registros removidos nos níveis superiores":"";
+        status.Text=$"{Cleaning.RowCount:N0} originais · {Cleaning.RowCount-Cleaning.RemovedCount:N0} mantidas · {Cleaning.RemovedCount:N0} removidas{integrated} · {selected.Length:N0} selecionadas";
         remove.IsEnabled=selected.Length>0;undo.IsEnabled=Cleaning.CanUndo;
     }
 
@@ -80,7 +81,8 @@ internal sealed class IntegratedCleaningDocument : DockPanel, IDisposable
     {await session.RefreshHistory(true);session.RequireApprovedExport(reference);}
     private async Task Export()
     {
-        await CheckExport();string? output=Ui.SaveFile("Excel|*.xlsx|CSV|*.csv|Banco DendroLab|*.dlb",TableTools.SuggestedName(tableName)+"_limpa.xlsx");
+        await CheckExport();string filter=Cleaning.IntegratedLevelCount>0?"Banco DendroLab|*.dlb":"Excel|*.xlsx|CSV|*.csv|Banco DendroLab|*.dlb";
+        string? output=Ui.SaveFile(filter,TableTools.SuggestedName(tableName)+"_limpa."+(Cleaning.IntegratedLevelCount>0?"dlb":"xlsx"));
         if(output==null)return;await ExportTo(output);owner.Log("Tabela limpa exportada: "+output);
     }
     internal async Task ExportTo(string output)
@@ -93,16 +95,20 @@ internal sealed class IntegratedCleaningDocument : DockPanel, IDisposable
     {
         await CheckExport();string name=TableTools.SuggestedName(outputName.Text);
         if(string.IsNullOrWhiteSpace(name))throw new InvalidOperationException("Informe o nome da tabela limpa.");
-        string temporary=Path.Combine(session.ProjectWorkFolder(),name+".dlb");
-        string destination=Path.Combine(session.Meta.S("database_path"),name+".dlb");
-        if(CompactBankFile.Exists(session.Resolve(destination)))throw new InvalidOperationException("Já existe uma tabela com esse nome. Escolha outro nome.");
+        string folder=session.ProjectWorkFolder();var cancellation=owner.OperationCancellation;var progress=owner.StartTableOperation("Preparando todas as tabelas limpas para o projeto…");
+        TableResult[] results=[];
         try
         {
-            await ExportTo(temporary);
-            await session.AddTableResults([new(temporary,"Dados",Cleaning.RowCount-Cleaning.RemovedCount)],reference,Cleaning.Original.Table);
-            owner.Log($"Tabela limpa salva: {name} · {Cleaning.RowCount-Cleaning.RemovedCount:N0} linhas · {Cleaning.RemovedCount:N0} removidas.");
+            results=await Task.Run(()=>Cleaning.ExportSeparateTables(folder,name,cancellation,progress),cancellation);
+            foreach(var result in results)
+            {
+                string destination=Path.Combine(session.Meta.S("database_path"),Path.GetFileName(result.Path));
+                if(CompactBankFile.Exists(session.Resolve(destination)))throw new InvalidOperationException("Já existe uma tabela com esse nome no projeto: "+Path.GetFileNameWithoutExtension(result.Path)+". Escolha outro nome.");
+            }
+            await session.AddTableResults(results,reference,Cleaning.Original.Table);
+            owner.Log($"Base limpa salva: {results.Length:N0} tabelas individuais no projeto · {Cleaning.IntegratedRemovedCount+Cleaning.RemovedCount:N0} registros removidos somando todos os níveis.");
         }
-        finally{if(File.Exists(temporary))File.Delete(temporary);}
+        finally{foreach(var result in results)if(File.Exists(result.Path))File.Delete(result.Path);}
     }
 
     public void Dispose()=>Cleaning.Dispose();

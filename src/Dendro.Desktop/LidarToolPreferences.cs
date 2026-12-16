@@ -29,7 +29,7 @@ internal static class LidarToolPreferences
         internal Editor()
         {
             Margin = new Thickness(18);
-            Children.Add(Ui.Text("Pré-processamento LiDAR", 18));
+            Children.Add(Ui.SectionTitle("Pré-processamento LiDAR"));
             var row = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 6, 0, 8) };
             var browse = Ui.IconButton("Selecionar pasta do LAStools", CommandIconKind.Folder, () =>
             {

@@ -38,8 +38,9 @@ internal sealed class TaperApplicationView : DockPanel
         form.Children.Add(discardShort);
         Ui.AddHelp(form,"O comprimento da seção é o máximo. Se o diâmetro no topo ficar abaixo do mínimo, a tora é encurtada em passos de 0,1 m até o maior comprimento que atende ao diâmetro, respeitando o comprimento mínimo. O trecho residual fica como não aproveitável.");
         summary.Margin=new Thickness(0,3,0,8);form.Children.Add(summary);
-        var calculate=Ui.AsyncButton("Calcular volume",()=>owner.Execute(()=>{Calculate();return Task.CompletedTask;}),Ui.ActionEmphasis.Primary);form.Children.Add(calculate);
-        DockPanel.SetDock(form,Dock.Top);Children.Add(Ui.Scroll(form));
+        var calculate=Ui.AsyncButton("Calcular volume",()=>owner.Execute(()=>{Calculate();return Task.CompletedTask;}),Ui.ActionEmphasis.Primary);
+        var footer=Ui.ActionFooter(calculate);DockPanel.SetDock(footer,Dock.Bottom);Children.Add(footer);
+        Children.Add(Ui.Scroll(form));
         Loaded+=(_,_)=>LoadFits();
     }
 
@@ -131,7 +132,7 @@ internal sealed class TaperApplicationView : DockPanel
     {
         var root=new DockPanel{Background=Brushes.White};
         var heading=new StackPanel{Margin=new Thickness(16,12,16,10)};
-        heading.Children.Add(Ui.Text("Resultado de aplicar taper",22));
+        heading.Children.Add(Ui.ScreenTitle("Resultado de aplicar taper"));
         heading.Children.Add(Ui.Text($"Volume total acima do toco: {totalVol:N4} m³    ·    Volume aproveitável: {usableVol:N4} m³",13));
         heading.Children.Add(Ui.Text($"Seções aproveitadas: {accepted}    ·    Ajustadas pelo diâmetro mínimo: {adjustedCount}    ·    Descartadas: {discarded}",12));
         DockPanel.SetDock(heading,Dock.Top);root.Children.Add(heading);
@@ -141,7 +142,7 @@ internal sealed class TaperApplicationView : DockPanel
         content.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1.45,GridUnitType.Star),MinHeight=300});
         content.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star),MinHeight=185});
         var drawing=new TreeDiagram{MinHeight=300,Margin=new Thickness(0,4,0,10)};drawing.SetTree(dbh,total,stumpHeight,sections);content.Children.Add(drawing);
-        var detail=new DataGrid{AutoGenerateColumns=true,IsReadOnly=true,CanUserAddRows=false,SelectionMode=DataGridSelectionMode.Single,MinHeight=185,Foreground=Brushes.Black,ColumnWidth=new DataGridLength(1,DataGridLengthUnitType.Star),HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+        var detail=new DataGrid{AutoGenerateColumns=true,IsReadOnly=true,CanUserAddRows=false,SelectionMode=DataGridSelectionMode.Single,MinHeight=185,Foreground=Brushes.Black,ColumnWidth=new DataGridLength(1,DataGridLengthUnitType.Star),HorizontalScrollBarVisibility=ScrollBarVisibility.Auto};
         var data=new DataTable();foreach(string col in new[]{"Seção","h inicial (m)","h final (m)","Comprimento (m)","d inicial (cm)","d final (cm)","Volume (m³)","Aproveitável","Ajustada por d mín."})data.Columns.Add(col);
         var culture=CultureInfo.GetCultureInfo("pt-BR");
         foreach(var s in sections)data.Rows.Add(s.Number,s.Start.ToString("0.0",culture),s.End.ToString("0.0",culture),(s.End-s.Start).ToString("0.0",culture),s.DStart.ToString("0.00",culture),s.DEnd.ToString("0.00",culture),s.Volume.ToString("0.0000",culture),s.Usable?"Sim":"Não",s.Adjusted?"Sim":"—");detail.ItemsSource=data.DefaultView;

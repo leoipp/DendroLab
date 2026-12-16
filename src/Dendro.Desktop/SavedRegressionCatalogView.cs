@@ -13,9 +13,19 @@ internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable, ICont
         public string Id => Model.Id;
         public string Name => Model.Name;
         public string Predictors => Model.Predictors + "P";
+        public string B0 => Beta(0);
+        public string B1 => Beta(1);
+        public string B2 => Beta(2);
+        public string B3 => Beta(3);
+        public string B4 => Beta(4);
+        public string B5 => Beta(5);
+        public string B6 => Beta(6);
+        public string B7 => Beta(7);
         public string Formula => Model.Formula;
-        public string Coefficients => string.Join("; ", Model.Coefficients.Select((value, index) => $"b{index}={value:G8}"));
         public string SourcePredictors => string.Join(", ", Model.SourcePredictors.Select((value, index) => $"X{index + 1}={value}"));
+        private string Beta(int index) => index < Model.Coefficients.Length
+            ? Model.Coefficients[index].ToString("G8", System.Globalization.CultureInfo.CurrentCulture)
+            : "";
     }
 
     private readonly MainWindow owner;
@@ -43,13 +53,20 @@ internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable, ICont
         grid.CanUserAddRows = false;
         grid.SelectionMode = DataGridSelectionMode.Extended;
         grid.SelectionUnit = DataGridSelectionUnit.FullRow;
+        DataGridClipboard.Attach(grid);
         grid.MinColumnWidth = 75;
         grid.EnableColumnVirtualization = false;
         grid.RowHeight = 32;
         grid.Columns.Add(Column("ID", nameof(Row.Id), 135));
         grid.Columns.Add(Column("Regressão", nameof(Row.Name), 190));
         grid.Columns.Add(Column("Variáveis", nameof(Row.Predictors), 80));
-        grid.Columns.Add(Column("Coeficientes", nameof(Row.Coefficients), 200));
+        var betaBindings = new[]
+        {
+            nameof(Row.B0), nameof(Row.B1), nameof(Row.B2), nameof(Row.B3),
+            nameof(Row.B4), nameof(Row.B5), nameof(Row.B6), nameof(Row.B7),
+        };
+        for (int index = 0; index < betaBindings.Length; index++)
+            grid.Columns.Add(Column($"b{index}", betaBindings[index], 92));
         grid.Columns.Add(Column("Fórmula", nameof(Row.Formula), new DataGridLength(1, DataGridLengthUnitType.Star)));
         grid.Columns.Add(Column("Preditores originais", nameof(Row.SourcePredictors), 220));
         grid.SelectionChanged += (_, _) => UpdateActions();
@@ -87,7 +104,7 @@ internal sealed class SavedRegressionCatalogView : DockPanel, IDisposable, ICont
             .ToArray();
         status.Text = rows.Length == 0
             ? "Nenhuma regressão salva. Salve um ajuste pelo menu de contexto do resultado de Ajuste de regressão."
-            : $"{rows.Length:N0} regressão(ões) no catálogo do projeto.";
+            : $"{rows.Length:N0} regressão(ões) no catálogo do projeto. Use Ctrl+A e Ctrl+C para copiar a tabela e colar no Excel.";
         grid.ItemsSource = rows;
         export.IsEnabled = rows.Length > 0;
         UpdateActions();

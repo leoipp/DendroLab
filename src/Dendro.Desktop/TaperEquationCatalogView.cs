@@ -10,7 +10,7 @@ internal sealed class TaperEquationCatalogView : DockPanel
     {
         Background = System.Windows.Media.Brushes.White;
         var heading = new StackPanel { Margin = new System.Windows.Thickness(12) };
-        heading.Children.Add(Ui.Text("Modelos de taper", 22));
+        heading.Children.Add(Ui.ScreenTitle("Modelos de taper"));
         Ui.AddHelp(heading, "Equações disponíveis para ajuste na ferramenta Ajuste de taper.");
         DockPanel.SetDock(heading, Dock.Top);
         Children.Add(heading);

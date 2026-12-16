@@ -44,7 +44,7 @@ internal sealed class IdentitySettingsView : ScrollViewer
         System.Windows.Automation.AutomationProperties.SetAutomationId(grid, "Identity.Fields");
         System.Windows.Automation.AutomationProperties.SetAutomationId(type, "Identity.InventoryTypeColumn");
         type.Text = settings.S("coluna_tipo_inventario");
-        var form = Ui.Form(); form.Children.Add(Ui.Text("Identificação de árvores, parcelas, talhões, lotes e bases", 20));
+        var form = Ui.Form(); form.Children.Add(Ui.ScreenTitle("Identificação de árvores, parcelas, talhões, lotes e bases"));
         Ui.AddHelp(form, "Marque as colunas que compõem cada chave. As colunas de base e o tipo IFC/IFPC acompanham as identidades do processamento. Fonte é a origem padrão criada por Juntar tabelas; pode ser substituída por outras colunas da sua base. O pareamento temporal usa as chaves configuradas de árvore, parcela, talhão e lote, sem acrescentar a origem automaticamente.");
         form.Children.Add(grid);
         Ui.Field(form, "Coluna que indica IFC ou IFPC (vazio = automático)", type);

@@ -36,23 +36,17 @@ internal sealed partial class ChartView
     private static DockPanel BatchDialogBody(UIElement form, TextBlock count, TextBlock message, params Button[] buttons)
     {
         var body = new DockPanel();
-        var footer = new DockPanel
-        {
-            Margin = new Thickness(16, 8, 16, 12),
-            LastChildFill = true,
-        };
-        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        foreach (var button in buttons) actions.Children.Add(button);
-        DockPanel.SetDock(actions, Dock.Right);
-        footer.Children.Add(actions);
-        footer.Children.Add(count);
-        DockPanel.SetDock(footer, Dock.Bottom);
-        body.Children.Add(footer);
+        var summary = new StackPanel { Margin = new Thickness(16, 8, 16, 4) };
+        summary.Children.Add(count);
         message.TextWrapping = TextWrapping.Wrap;
         message.Foreground = Brushes.Firebrick;
-        message.Margin = new Thickness(16, 0, 16, 4);
-        DockPanel.SetDock(message, Dock.Bottom);
-        body.Children.Add(message);
+        message.Margin = new Thickness(0, 2, 0, 0);
+        summary.Children.Add(message);
+        var footer = Ui.ActionFooter(buttons);
+        DockPanel.SetDock(footer, Dock.Bottom);
+        DockPanel.SetDock(summary, Dock.Bottom);
+        body.Children.Add(footer);
+        body.Children.Add(summary);
         body.Children.Add(Ui.Scroll(form));
         return body;
     }

@@ -40,7 +40,7 @@ internal sealed class TaperFitResultsView : DockPanel
         Background = System.Windows.Media.Brushes.White;
 
         var header = new StackPanel { Margin = new Thickness(8, 6, 8, 4) };
-        header.Children.Add(Ui.Text("Resultados do ajuste de taper", 22));
+        header.Children.Add(Ui.ScreenTitle("Resultados do ajuste de taper"));
         Ui.AddHelp(header, "Confira os ajustes por modelo e estrato. Selecione os que deseja incluir no catálogo Ajustes salvos de taper; somente ajustes com status OK podem ser salvos para aplicação.");
         DockPanel.SetDock(header, Dock.Top);
         Children.Add(header);

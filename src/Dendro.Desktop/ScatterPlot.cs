@@ -227,8 +227,8 @@ internal sealed class ScatterPlot : FrameworkElement
         double y = ymin + (plot.Bottom - cursor.Y) / plot.Height * (ymax - ymin);
         if (Config.B("log_x")) x = Math.Pow(10, x);
         if (Config.B("log_y")) y = Math.Pow(10, y);
-        string xText = "X = " + x.ToString("G6", CultureInfo.CurrentCulture);
-        string yText = "Y = " + y.ToString("G6", CultureInfo.CurrentCulture);
+        string xText = "X = " + AxisValueLabel(x, true);
+        string yText = "Y = " + AxisValueLabel(y, false);
         DrawValueBadge(dc, xText,
             Math.Clamp(cursor.X, plot.Left, Math.Max(plot.Left, plot.Right - 90)), plot.Bottom - 22, snapX);
         DrawValueBadge(dc, yText, plot.Left + 3,
@@ -260,6 +260,27 @@ internal sealed class ScatterPlot : FrameworkElement
 
     private double Transform(double v, bool x) =>
         (Config.B(x ? "log_x" : "log_y") ? Math.Log10(v) : v);
+
+    private string AxisValueLabel(double value, bool x)
+    {
+        string key = x ? "x_categories" : "y_categories";
+        if (Config.B(x ? "x_categorical" : "y_categorical")
+            && Config[key] is JsonArray categories
+            && categories.Count > 0)
+        {
+            int index = (int)Math.Round(value);
+            if (index >= 0 && index < categories.Count) return categories[index]?.GetValue<string>() ?? "";
+        }
+        return value.ToString("G6", CultureInfo.CurrentCulture);
+    }
+
+    private void CenteredText(DrawingContext dc, string text, double centerX, double y, double size)
+    {
+        var formatted = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            new Typeface(Config.S("visual_font", "Segoe UI")), size, VisualBrush("visual_text_color", "#526579"),
+            VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        dc.DrawText(formatted, new Point(centerX - formatted.Width / 2, y));
+    }
 
     private Point Screen(double x, double y) =>
         new(
@@ -528,18 +549,50 @@ internal sealed class ScatterPlot : FrameworkElement
         }
         Text(dc, Config.S("title"), plot.Left, 15, Config.N("visual_title_size", 19));
         var grid = new Pen(VisualBrush("visual_grid_color", "#E5EBF3"), Config.N("visual_grid_width", 1)) { DashStyle = DashStyles.Dash };
-        foreach(var tick in Dendro.Core.Regression.ChartTicks.Create(xmin,xmax,Config.N("x_tick_step"),Config.B("log_x")))
+        if (Config.B("x_categorical") && Config["x_categories"] is JsonArray xCategories)
+        {
+            int stride = Math.Max(1, (int)Math.Ceiling(xCategories.Count / 40d));
+            for (int i = 0; i < xCategories.Count; i += stride)
+            {
+                double x = plot.Left + (i - xmin) / (xmax - xmin) * plot.Width;
+                if (Config.B("grid", true)) dc.DrawLine(grid, new Point(x, plot.Top), new Point(x, plot.Bottom));
+                string label = xCategories[i]?.GetValue<string>() ?? "";
+                CenteredText(dc, label, x, plot.Bottom + 9, Config.N("visual_tick_size", 12));
+            }
+            if (xCategories.Count > 0 && (xCategories.Count - 1) % stride != 0)
+            {
+                int i = xCategories.Count - 1;
+                double x = plot.Left + (i - xmin) / (xmax - xmin) * plot.Width;
+                string label = xCategories[i]?.GetValue<string>() ?? "";
+                CenteredText(dc, label, x, plot.Bottom + 9, Config.N("visual_tick_size", 12));
+            }
+        }
+        else foreach(var tick in Dendro.Core.Regression.ChartTicks.Create(xmin,xmax,Config.N("x_tick_step"),Config.B("log_x")))
         {
             double x=plot.Left+(tick.Position-xmin)/(xmax-xmin)*plot.Width;
-            if (Config.B("grid", true))
-                dc.DrawLine(grid, new Point(x, plot.Top), new Point(x, plot.Bottom));
+            if (Config.B("grid", true)) dc.DrawLine(grid, new Point(x, plot.Top), new Point(x, plot.Bottom));
             Text(dc,tick.Label,x-15,plot.Bottom+9, Config.N("visual_tick_size", 12));
         }
-        foreach(var tick in Dendro.Core.Regression.ChartTicks.Create(ymin,ymax,Config.N("y_tick_step"),Config.B("log_y")))
+        if (Config.B("y_categorical") && Config["y_categories"] is JsonArray yCategories)
+        {
+            int stride = Math.Max(1, (int)Math.Ceiling(yCategories.Count / 40d));
+            for (int i = 0; i < yCategories.Count; i += stride)
+            {
+                double y = plot.Bottom - (i - ymin) / (ymax - ymin) * plot.Height;
+                if (Config.B("grid", true)) dc.DrawLine(grid, new Point(plot.Left, y), new Point(plot.Right, y));
+                TextRight(dc, yCategories[i]?.GetValue<string>() ?? "", plot.Left - 7, y - 8, Config.N("visual_tick_size", 12));
+            }
+            if (yCategories.Count > 0 && (yCategories.Count - 1) % stride != 0)
+            {
+                int i = yCategories.Count - 1;
+                double y = plot.Bottom - (i - ymin) / (ymax - ymin) * plot.Height;
+                TextRight(dc, yCategories[i]?.GetValue<string>() ?? "", plot.Left - 7, y - 8, Config.N("visual_tick_size", 12));
+            }
+        }
+        else foreach(var tick in Dendro.Core.Regression.ChartTicks.Create(ymin,ymax,Config.N("y_tick_step"),Config.B("log_y")))
         {
             double y=plot.Bottom-(tick.Position-ymin)/(ymax-ymin)*plot.Height;
-            if(Config.B("grid",true))
-                dc.DrawLine(grid, new Point(plot.Left, y), new Point(plot.Right, y));
+            if(Config.B("grid",true)) dc.DrawLine(grid, new Point(plot.Left, y), new Point(plot.Right, y));
             TextRight(dc, tick.Label, plot.Left - 7, y - 8, Config.N("visual_tick_size", 12));
         }
         dc.DrawLine(new Pen(VisualBrush("visual_axis_color", "#708090"), Config.N("visual_axis_width", 1)), plot.BottomLeft, plot.BottomRight);

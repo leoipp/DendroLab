@@ -34,7 +34,7 @@ internal static class BiologicalAssetFallbackEditor
             Ui.Field(form, "Coluna correspondente a " + field, choice);
         }
         var apply = Ui.Button("Salvar fonte alternativa", () => { });
-        var window = Ui.Dialog("Fonte alternativa do ativo biológico", Ui.WithToolbar(Ui.Scroll(form), apply), 700, 760);
+        var window = Ui.Dialog("Fonte alternativa do ativo biológico", Ui.WithFooter(Ui.Scroll(form), apply), 700, 760);
         bool loading = false;
         async Task LoadColumns()
         {

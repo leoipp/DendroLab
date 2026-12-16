@@ -25,7 +25,8 @@ internal static class SiteIndexGuideCatalog
             double deviation = chart.N("site_index_deviation_percent", double.NaN);
             if (!double.IsFinite(chartBaseAge) || !double.IsFinite(guideBaseAge)
                 || Math.Abs(chartBaseAge - guideBaseAge) > 1e-8 * Math.Max(1, Math.Abs(guideBaseAge))
-                || !double.IsFinite(deviation) || deviation <= 0 || deviation > 90)
+                || (saved["index_values"] is not JsonArray
+                    && (!double.IsFinite(deviation) || deviation <= 0 || deviation > 90)))
                 continue;
             double[] coefficients = coefficientArray.Select(value => JsonExtensions.Number(value)).ToArray();
             if (coefficients.Length is < 1 or > 4 || coefficients.Any(value => !double.IsFinite(value)))
@@ -49,16 +50,23 @@ internal static class SiteIndexGuideCatalog
             { continue; }
             if (!double.IsFinite(baseY) || baseY <= 0) continue;
 
-            var indices = new double[9];
-            var classes = new string[9];
-            var numbers = new int[9];
-            for (int index = 0; index < 9; index++)
+            double[] indices;
+            if (saved["index_values"] is JsonArray savedValues)
             {
-                double offset = -deviation + 2 * deviation * index / 8;
-                indices[index] = baseY * (1 + offset / 100);
-                classes[index] = index < 3 ? "Inferior" : index < 6 ? "Intermediária" : "Superior";
-                numbers[index] = index + 1;
+                indices = savedValues.Select(value => JsonExtensions.Number(value)).ToArray();
+                if (indices.Length is < 2 or > 50 || indices.Any(value => !double.IsFinite(value) || value <= 0))
+                    continue;
             }
+            else
+                indices = Enumerable.Range(0, 9).Select(index =>
+                {
+                    double offset = -deviation + 2 * deviation * index / 8;
+                    return baseY * (1 + offset / 100);
+                }).ToArray();
+            var classes = new string[indices.Length];
+            var numbers = Enumerable.Range(1, indices.Length).ToArray();
+            for (int index = 0; index < indices.Length; index++)
+                classes[index] = ClassName(index, indices.Length);
             string source = Path.GetFileName(chart.S("path"));
             string method = saved.S("curve_method") switch
             {
@@ -66,11 +74,21 @@ internal static class SiteIndexGuideCatalog
                 "gada_chapman_richards" => "GADA · Chapman–Richards",
                 _ => "anamórfica",
             };
-            string label = $"{saved.S("code")} · {saved.S("source_y")} · {method} · base {chartBaseAge:G6} anos · ±{deviation:G4}%"
+            string anchor = saved.S("site_anchor") == "maximum" ? "IS máximo" : "IS mínimo";
+            string rangeLabel = saved.S("curve_mode") == SiteIndexCurveOverlay.CountAndSpacing
+                ? $"{indices.Length} sítios · Δ {saved.N("site_spacing"):G5} · {anchor} {saved.N("site_anchor_value"):G5}"
+                : $"±{deviation:G4}%";
+            string label = $"{saved.S("code")} · {saved.S("source_y")} · {method} · base {chartBaseAge:G6} anos · {rangeLabel}"
                 + (source.Length > 0 ? $" · {source}" : "");
             guides.Add(new(label, saved.S("source_y"), chartBaseAge, indices, classes, numbers));
         }
         return guides.ToArray();
+    }
+
+    private static string ClassName(int index, int count)
+    {
+        int classIndex = count == 2 ? (index == 0 ? 0 : 2) : Math.Min(2, index * 3 / count);
+        return classIndex switch { 0 => "Inferior", 1 => "Intermediária", _ => "Superior" };
     }
 
     internal static DataTable ToTable(SiteIndexGuideValues guide)

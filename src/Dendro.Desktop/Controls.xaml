@@ -3,12 +3,36 @@
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
   xmlns:local="clr-namespace:Dendro.Desktop"
 >
-  <SolidColorBrush x:Key="Ui.Text" Color="#263D52" />
+  <Color x:Key="Ui.TextColor">#263D52</Color>
+  <Color x:Key="Ui.AccentColor">#21669D</Color>
+  <Color x:Key="Ui.BorderColor">#D6E0EC</Color>
+  <SolidColorBrush x:Key="Ui.Text" Color="{StaticResource Ui.TextColor}" />
   <SolidColorBrush x:Key="Ui.Muted" Color="#5B7082" />
-  <SolidColorBrush x:Key="Ui.Accent" Color="#21669D" />
-  <SolidColorBrush x:Key="Ui.Border" Color="#D6E0EC" />
+  <SolidColorBrush x:Key="Ui.Accent" Color="{StaticResource Ui.AccentColor}" />
+  <SolidColorBrush x:Key="Ui.Border" Color="{StaticResource Ui.BorderColor}" />
+  <SolidColorBrush x:Key="Ui.ControlBorder" Color="#7F93A5" />
   <SolidColorBrush x:Key="Ui.Surface" Color="#F5F8FB" />
+  <SolidColorBrush x:Key="Ui.Workspace" Color="#EBF0F5" />
   <SolidColorBrush x:Key="Ui.Critical" Color="#8C2934" />
+  <Style x:Key="Ui.ScreenTitle" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="22" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{StaticResource Ui.Text}" />
+    <Setter Property="Margin" Value="0,3,0,8" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style x:Key="Ui.SectionTitle" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="16" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{StaticResource Ui.Text}" />
+    <Setter Property="Margin" Value="0,10,0,5" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style x:Key="Ui.HelperText" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{StaticResource Ui.Muted}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
   <DropShadowEffect x:Key="PaneShadow" Color="#263D52" BlurRadius="10" ShadowDepth="1" Direction="270" Opacity="0.10" />
   <Style x:Key="SliderTrackButton" TargetType="RepeatButton">
     <Setter Property="Focusable" Value="False" />
@@ -159,6 +183,14 @@
   <DataTemplate x:Key="ActionLabel">
     <TextBlock Text="{Binding}" TextWrapping="Wrap" TextAlignment="Center" />
   </DataTemplate>
+  <DataTemplate x:Key="ActionLabelWithIcon">
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+      <local:CommandIcon Kind="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Tag}"
+                         Width="{x:Static local:CommandIcon.ActionSize}" Height="{x:Static local:CommandIcon.ActionSize}"
+                         VerticalAlignment="Center" />
+      <TextBlock Text="{Binding}" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" />
+    </StackPanel>
+  </DataTemplate>
   <Style x:Key="CompactDateToggleButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
     <Setter Property="Width" Value="30" />
     <Setter Property="Height" Value="29" />
@@ -172,14 +204,14 @@
     <Setter Property="HorizontalContentAlignment" Value="Center" />
   </Style>
   <Style x:Key="CompactDateCalendar" TargetType="Calendar">
-    <Setter Property="Foreground" Value="#304A60" />
+    <Setter Property="Foreground" Value="{StaticResource Ui.Text}" />
     <Setter Property="Background" Value="White" />
     <Setter Property="BorderBrush" Value="{StaticResource Ui.Border}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="FontSize" Value="12" />
   </Style>
   <Style TargetType="CalendarDayButton">
-    <Setter Property="Foreground" Value="#304A60" />
+    <Setter Property="Foreground" Value="{StaticResource Ui.Text}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="1" />
@@ -202,14 +234,14 @@
     </Style.Triggers>
   </Style>
   <Style TargetType="CalendarButton">
-    <Setter Property="Foreground" Value="#304A60" />
+    <Setter Property="Foreground" Value="{StaticResource Ui.Text}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="MinHeight" Value="28" />
     <Setter Property="Padding" Value="4,2" />
   </Style>
   <Style TargetType="Button">
-    <Setter Property="Foreground" Value="#25425D" />
+    <Setter Property="Foreground" Value="{StaticResource Ui.Text}" />
     <Setter Property="Background" Value="#F1F5FA" />
     <Setter Property="BorderBrush" Value="{StaticResource Ui.Border}" />
     <Setter Property="BorderThickness" Value="1" />
@@ -378,7 +410,7 @@
     </Setter>
   </Style>
   <Style TargetType="CheckBox">
-    <Setter Property="Foreground" Value="#304A60" />
+    <Setter Property="Foreground" Value="{StaticResource Ui.Text}" />
     <Setter Property="Margin" Value="0,5,0,7" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="Template">
@@ -395,7 +427,7 @@
               Height="16"
               Margin="0,0,8,0"
               Background="White"
-              BorderBrush="#AAB9C8"
+              BorderBrush="{StaticResource Ui.ControlBorder}"
               BorderThickness="1"
               CornerRadius="3"
               VerticalAlignment="Center"
@@ -476,9 +508,9 @@
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
   <Style TargetType="TextBox">
-    <Setter Property="Foreground" Value="#233C52" />
+    <Setter Property="Foreground" Value="{StaticResource Ui.Text}" />
     <Setter Property="Background" Value="White" />
-    <Setter Property="BorderBrush" Value="#CCD8E5" />
+    <Setter Property="BorderBrush" Value="{StaticResource Ui.ControlBorder}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="Padding" Value="9,6" />
     <Setter Property="Margin" Value="0,3,0,9" />
@@ -510,9 +542,9 @@
     </Setter>
   </Style>
   <Style TargetType="ComboBox">
-    <Setter Property="Foreground" Value="#233C52" />
+    <Setter Property="Foreground" Value="{StaticResource Ui.Text}" />
     <Setter Property="Background" Value="White" />
-    <Setter Property="BorderBrush" Value="#CCD8E5" />
+    <Setter Property="BorderBrush" Value="{StaticResource Ui.ControlBorder}" />
     <Setter Property="Margin" Value="0,3,0,9" />
     <Setter Property="MinHeight" Value="33" />
     <Setter Property="Padding" Value="9,6" />

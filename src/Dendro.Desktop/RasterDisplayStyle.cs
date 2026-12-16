@@ -61,11 +61,7 @@ internal static class RasterDisplayStyleDialog
             result = new RasterDisplayStyle(palette.SelectedItem?.ToString() ?? Palettes[0], min, max);
             dialog!.DialogResult = true;
         };
-        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
-        footer.Children.Add(cancel);
-        footer.Children.Add(apply);
-        form.Children.Add(footer);
-        dialog = Ui.Dialog("Simbologia raster", Ui.Scroll(form), 500, 390);
+        dialog = Ui.Dialog("Simbologia raster", Ui.WithFooter(Ui.Scroll(form), cancel, apply), 500, 390);
         dialog.Owner = owner;
         dialog.ShowDialog();
         return result;

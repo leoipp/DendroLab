@@ -128,6 +128,16 @@ D usa na diagonal o máximo entre a diagonal de JᵀJ e 1. Quando o passo reduz 
 k é a quantidade de coeficientes usada pela rotina. AIC e BIC omitidos de constantes comuns são comparáveis apenas em ajustes compatíveis, com a mesma resposta e as mesmas observações. Essa implementação não deve ser chamada de AICc. O RMSE usa n; não confunda com uma estimativa residual que divide por n − k.
 ### Exemplo e interpretação
 Com n = 20, k = 2, SQres = 100 e SQtotal = 500, RMSE = √5 ≈ 2,24, R² = 0,80 e R² ajustado ≈ 0,789. Acrescentar coeficientes costuma melhorar a aderência à calibração; use validação e plausibilidade para avaliar a utilidade real.
+### Erro padrão, CV e correlação dos coeficientes
+Depois da convergência, a rotina estima a matriz de covariância dos coeficientes pela aproximação linear no ponto ótimo β̂. J é o Jacobiano dos resíduos da função objetivo escolhida (MQO, ponderados, relativos, logarítmicos ou de projeção), calculado por diferenças centrais com passo `10⁻⁵ × |β̂ⱼ|`.
+> s² = SQobj / (n − k); Cov(β̂) = s² (JᵀJ)⁻¹
+> EP(β̂ⱼ) = √Cov_jj; CVⱼ = 100 × EP(β̂ⱼ) / |β̂ⱼ|; tⱼ = β̂ⱼ / EP(β̂ⱼ)
+> r_jh = Cov_jh / √(Cov_jj × Cov_hh)
+SQobj é a soma dos quadrados dos resíduos na escala da função objetivo; no MQO, é a própria SQres. Antes da inversão, JᵀJ é normalizada para diagonal unitária, porque coeficientes de escalas muito diferentes (por exemplo, assíntota próxima de 300 e taxa próxima de 0,01) tornariam a solução numericamente instável. A correlação independe dessa normalização.
+
+Exemplo: com β̂₁ = 0,015 e EP = 0,006, CV = 40% e t = 2,5. O coeficiente é diferente de zero, mas está mal determinado: um intervalo aproximado de ±2 EP vai de 0,003 a 0,027. Se, no mesmo ajuste, r(β₀, β₁) = −0,995, aumentos da assíntota são compensados por reduções da taxa com quase o mesmo erro. Nesse caso, o modelo tem mais parâmetros do que os dados conseguem identificar; fixar um parâmetro por critério externo ou usar uma família mais simples costuma ser mais defensável.
+
+Esses erros supõem resíduos independentes, de variância constante na escala do objetivo, e modelo corretamente especificado. Com remedições da mesma unidade, heterocedasticidade ou forte não linearidade perto do ótimo, a aproximação tende a subestimar a incerteza. Use os valores para comparar a identificabilidade entre ajustes, e não como intervalo de confiança exato.
 
 ## Aplicar regressões
 ### Avaliação de uma equação

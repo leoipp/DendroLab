@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Dendro.Core.Configuration;
 using Dendro.Core.Mathematics;
 using Dendro.Core.Spreadsheets;
 using Dendro.Core.Tabular;
@@ -266,7 +267,7 @@ public static class InventoryAudit
             if(stem) { s.Stems++; s.MaxDap=Math.Max(s.MaxDap,dap); if(dap>o.DapAlert)s.HighDap++; s.BasalArea+=Math.PI*dap*dap/40000; }
             if(stem && !(double.IsFinite(height) && height>0)) s.MissingHeight++;
             if(stem && double.IsFinite(height) && height>0) { s.HeightSum+=height; s.MaxHeight=Math.Max(s.MaxHeight,height); if(height>o.HeightAlert)s.HighHeight++; if(Math.Abs(one.Number(1,hCol)-Math.Round(one.Number(1,hCol)))>1e-7)s.FractionalHeight++; }
-            string code = InventoryMath.EquationCode(p.Lot,p.Age,cfg.At("volume").N("idade_limite_equacao_geral",15));
+            string code = VolumeCodeRules.Resolve(p.Lot,p.Age,cfg.Obj("volume"));
             double volume=double.NaN, basal=stem ? Math.PI*dap*dap/40000 : double.NaN;
             if (models.TryGetValue(code,out var equation) && equation!=null && equation["entradas"]==null && equation.S("formula").Length==0 && double.IsFinite(p.Age))
             {

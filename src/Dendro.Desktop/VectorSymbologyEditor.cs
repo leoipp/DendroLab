@@ -36,6 +36,7 @@ internal sealed class VectorSymbologyEditor : Window
         this.session = session; this.path = path; original = VectorSymbology.Load(session, path);
         Title = "Simbologia"; Owner = owner; Width = 650; Height = 800; MinWidth = 480; MinHeight = 480;
         MaxHeight = SystemParameters.WorkArea.Height * .92;
+        Ui.FitToWorkArea(this);
         WindowStartupLocation = WindowStartupLocation.CenterOwner; ShowInTaskbar = false;
         Background = Brushes.White;
         FontFamily = new FontFamily("Segoe UI"); FontSize = 13;

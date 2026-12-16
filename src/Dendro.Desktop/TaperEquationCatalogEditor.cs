@@ -29,7 +29,7 @@ internal sealed class TaperEquationCatalogEditor : ScrollViewer
         if(Equations.Count==0)project.Obj("taper")["equations"]=TaperAdjustment.DefaultDefinitions();
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto;Background=System.Windows.Media.Brushes.White;Foreground=System.Windows.Media.Brushes.Black;
         var panel=Ui.Form();Content=panel;
-        panel.Children.Add(Ui.Text("Equações de taper",22));
+        panel.Children.Add(Ui.ScreenTitle("Equações de taper"));
         Ui.AddHelp(panel,"Catálogo de equações deste projeto. As guias indicam a quantidade de coeficientes; use DAP, H, h, z (= h/H) e b0…b3.");
         for(int i=0;i<4;i++)
         {

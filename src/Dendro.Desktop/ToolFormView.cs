@@ -19,7 +19,8 @@ internal class ToolFormView : DockPanel
     protected void SetPrimaryActions(params Button[] values)
     {
         actions = values;
-        foreach (var action in actions) Ui.StyleAction(action, Ui.ActionEmphasis.Primary);
+        for (int i = 0; i < actions.Length; i++)
+            Ui.StyleAction(actions[i], i == 0 ? Ui.ActionEmphasis.Primary : Ui.ActionEmphasis.Secondary);
         RefreshLayout();
     }
 

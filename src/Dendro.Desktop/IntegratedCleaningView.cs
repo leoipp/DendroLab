@@ -11,8 +11,10 @@ internal sealed class IntegratedCleaningView : ToolFormView
     private readonly MainWindow owner;
     private readonly ProjectSession session;
     private readonly ComboBox source=Ui.Combo([]),sheet=Ui.Combo([]),x=Ui.Combo([]),y=Ui.Combo([]);
-    private readonly StackPanel graphs=new(),tables=new();
+    private readonly StackPanel graphs=new(),tables=new(),integratedLevels=new();
+    private readonly CheckBox integrateLevels=new(){Content="Integrar exclusões com níveis superiores",Margin=new Thickness(0,8,0,2)};
     private readonly List<(JsonObject Config,CheckBox Check)> choices=[];
+    private readonly List<(IntegratedCleaning.LevelLink Link,CheckBox Check)> levelChoices=[];
     private string[] paths=[];private bool loading;
     internal IntegratedCleaningDocument? LastDocument {get;private set;}
 
@@ -23,6 +25,11 @@ internal sealed class IntegratedCleaningView : ToolFormView
         Ui.Field(form,"Tabela de origem",source);Ui.Field(tables,"Tabela / aba",sheet);form.Children.Add(tables);
         Ui.Field(form,"Gráficos para vincular",new ScrollViewer{Content=graphs,MaxHeight=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
         Ui.AddHelp(form,"Selecione dois ou mais gráficos da mesma tabela. A sessão usa cópias dos gráficos e todas as linhas atuais da tabela; exclusões e ajustes anteriores não são importados. Os gráficos originais e a tabela de origem são preservados.");
+        form.Children.Add(integrateLevels);form.Children.Add(integratedLevels);
+        Ui.AddHelp(form,"Quando ativada, a remoção de um registro também exclui os registros correspondentes nos níveis superiores disponíveis nesta mesma base. Selecione os níveis desejados; a relação usa as colunas de identificação em comum. Bases integradas são exportadas em DLB.");
+        integrateLevels.Checked+=(_,_)=>integratedLevels.Visibility=Visibility.Visible;
+        integrateLevels.Unchecked+=(_,_)=>integratedLevels.Visibility=Visibility.Collapsed;
+        integratedLevels.Visibility=Visibility.Collapsed;
         Ui.Field(form,"Eixo X para adicionar um gráfico",x);Ui.Field(form,"Eixo Y",y);
         form.Children.Add(Ui.Button("Adicionar gráfico à limpeza",AddChart));
         SetPrimaryAction(Ui.AsyncButton("Iniciar limpeza integrada",()=>owner.Execute(Start)));
@@ -61,6 +68,52 @@ internal sealed class IntegratedCleaningView : ToolFormView
             && (c.S("sheet")==selected.Table || c.S("sheet").Length==0&&sheet.SelectedIndex==0)
             && (int)c.N("header_row",1)==selected.HeaderRow))AddChoice(chart);
         if(choices.Count==0)graphs.Children.Add(Ui.Text("Adicione gráficos pelos eixos abaixo."));
+        LoadLevelChoices(selected,columns);
+    }
+
+    private void LoadLevelChoices(TableSource selected,string[] columns)
+    {
+        integratedLevels.Children.Clear();levelChoices.Clear();
+        var current=Level(selected.Table);if(current is null){integratedLevels.Children.Add(Ui.Text("O nível desta tabela não foi identificado; integração indisponível."));integrateLevels.IsEnabled=false;return;}
+        integrateLevels.IsEnabled=true;
+        string[] names;try{names=TableStore.Tables(selected.Path);}catch{names=[];}
+        foreach(string name in names)
+        {
+            var level=Level(name);if(level is null||level.Value.Rank<=current.Value.Rank||string.Equals(name,selected.Table,StringComparison.OrdinalIgnoreCase))continue;
+            string[] otherColumns;try{using var cursor=new TableCursor(new(selected.Path,name,selected.HeaderRow));otherColumns=cursor.Columns;}catch{continue;}
+            string[] keyNames=level.Value.Rank switch
+            {
+                0=>["Contexto_ID","Tipo_Inventario","Fonte","Lote","Talhão","Talhao","Parcela","Parcela_ID","Arvore_ID","Árvore_ID","Data_Medicao","Ano"],
+                1=>["Contexto_ID","Tipo_Inventario","Fonte","Lote","Talhão","Talhao","Parcela","Parcela_ID","Data_Medicao","Ano"],
+                2=>["Contexto_ID","Tipo_Inventario","Fonte","Lote","Talhão","Talhao","Data_Medicao","Ano"],
+                3=>["Contexto_ID","Tipo_Inventario","Fonte","Lote","Data_Medicao","Ano"],
+                _=>["Contexto_ID","Tipo_Inventario","Fonte","Data_Medicao","Ano"]
+            };
+            var keys=keyNames.Where(key=>columns.Contains(key,StringComparer.OrdinalIgnoreCase)&&otherColumns.Contains(key,StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            bool hasLevelIdentity=level.Value.Rank switch
+            {
+                0=>keys.Any(key=>key is "Arvore_ID" or "Árvore_ID"),
+                1=>(keys.Contains("Parcela",StringComparer.OrdinalIgnoreCase)&&keys.Any(key=>key is "Talhão" or "Talhao"))||keys.Contains("Parcela_ID",StringComparer.OrdinalIgnoreCase),
+                2=>keys.Any(key=>key is "Talhão" or "Talhao"),
+                3=>keys.Contains("Lote",StringComparer.OrdinalIgnoreCase),
+                _=>keys.Any(key=>key is "Contexto_ID" or "Projeto" or "Projeto_ID")
+            };
+            if(!hasLevelIdentity)continue;
+            var check=new CheckBox{Content=$"{level.Value.Label} · {name} (chave: {string.Join(" + ",keys)})",IsChecked=true,Margin=new Thickness(14,2,0,2)};
+            levelChoices.Add((new(new(selected.Path,name,selected.HeaderRow),keys),check));integratedLevels.Children.Add(check);
+        }
+        if(levelChoices.Count==0)integratedLevels.Children.Add(Ui.Text("Não há tabelas de nível superior com chaves compatíveis nesta base."));
+    }
+
+    private static (int Rank,string Label)? Level(string name)
+    {
+        string value=name.Trim().ToUpperInvariant();
+        if(value.Contains("ARVORE")||value.Contains("ÁRVORE"))return(0,"Árvore");
+        if(value.Contains("PARCELA")||value.Contains("BYPLOT"))return(1,"Parcela");
+        if(value.Contains("TALHAO")||value.Contains("TALHÃO")||value.Contains("TALHOES")||value.Contains("TALHÕES"))return(2,"Talhão");
+        if(value.Contains("LOTE"))return(3,"Lote");
+        if(value.Contains("PROJETO")||value.Contains("BYPROJETO"))return(4,"Projeto");
+        return null;
     }
 
     private void AddChoice(JsonObject config)
@@ -83,7 +136,9 @@ internal sealed class IntegratedCleaningView : ToolFormView
         if(configs.Length<2)throw new InvalidOperationException("Selecione ou adicione pelo menos dois gráficos.");
         string path=Path.Combine(Path.GetTempPath(),"DendroLab-cleaning-"+Guid.NewGuid().ToString("N")+".dlb");
         var cancellation=owner.OperationCancellation;var progress=owner.StartTableOperation("Preparando cópia e gráficos da limpeza integrada…");
-        var cleaning=await Task.Run(()=>IntegratedCleaning.Create(selected,configs,path,cancellation,progress),cancellation);
+        var links=integrateLevels.IsChecked==true?levelChoices.Where(item=>item.Check.IsChecked==true).Select(item=>item.Link).ToArray():[];
+        if(integrateLevels.IsChecked==true&&links.Length==0)throw new InvalidOperationException("Selecione ao menos um nível superior para integrar.");
+        var cleaning=await Task.Run(()=>IntegratedCleaning.Create(selected,configs,path,cancellation,progress,links),cancellation);
         string reference=paths[source.SelectedIndex];
         try
         {

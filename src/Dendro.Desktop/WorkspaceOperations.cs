@@ -57,6 +57,12 @@ internal static class WorkspaceOperations
                     request["coefficients"] as JsonObject
                 );
                 break;
+            case "volume_set_vigency":
+                if (request["indices"] is not JsonArray selectedVolumeIndices)
+                    throw new InvalidDataException("Selecione os modelos volumétricos que deseja alterar.");
+                ProjectModels.SetVolumeVigency(project!, selectedVolumeIndices
+                    .Select(node => (int)JsonExtensions.Number(node)), request.B("vigente"));
+                break;
             case "curve_set":
                 ProjectModels.SetGrowth(project!, request);
                 break;

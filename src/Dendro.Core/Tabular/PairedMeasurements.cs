@@ -36,6 +36,8 @@ public static class PairedMeasurements
         public double Sum;
         public double Minimum = double.PositiveInfinity;
         public double Maximum = double.NegativeInfinity;
+        public int Dates;
+        public List<string>? Texts;
     }
 
     private sealed class YearData(int fields)
@@ -153,8 +155,17 @@ public static class PairedMeasurements
                         cell.Values++;
                         continue;
                     }
-                    if (!TryNumber(raw, out double value))
-                        throw new InvalidDataException($"A coluna {options.ValueColumns[field]} tem um valor não numérico na linha {read + 1:N0}; a agregação selecionada exige números.");
+                    double value;
+                    if (TryNumber(raw, out value)) { }
+                    else if (TryDate(raw, out value)) cell.Dates++;
+                    else
+                    {
+                        // Campo de texto (ex.: tipo de inventário): guarda os valores distintos em vez de interromper.
+                        string text = TableCursor.Text(raw).Trim();
+                        cell.Texts ??= [];
+                        if (!cell.Texts.Contains(text, StringComparer.Ordinal)) cell.Texts.Add(text);
+                        continue;
+                    }
                     cell.Sum += value;
                     cell.Minimum = Math.Min(cell.Minimum, value);
                     cell.Maximum = Math.Max(cell.Maximum, value);
@@ -199,17 +210,24 @@ public static class PairedMeasurements
                     foreach (var entity in level.Entities.Values)
                     {
                         cancellation.ThrowIfCancellationRequested();
-                        object? Value(Cell? cell) => cell is { Values: > 0 }
-                            ? options.Aggregation switch
+                        object? Value(Cell? cell)
+                        {
+                            if (cell == null) return null;
+                            if (options.Aggregation == "unique") return cell.Values > 0 ? cell.First : null;
+                            if (cell.Values == 0)
+                                return cell.Texts is { Count: > 0 } texts ? string.Join(" | ", texts) : null;
+                            bool dates = cell.Dates == cell.Values;
+                            double result = options.Aggregation switch
                             {
-                                "unique" => cell.First,
-                                "sum" => cell.Sum,
+                                "sum" when !dates => cell.Sum,
+                                "sum" or "max" => cell.Maximum,
                                 "mean" => cell.Sum / cell.Values,
-                                "max" => cell.Maximum,
                                 "min" => cell.Minimum,
-                                _ => null,
-                            }
-                            : null;
+                                _ => double.NaN,
+                            };
+                            if (!double.IsFinite(result)) return null;
+                            return dates ? DateTime.FromOADate(Math.Round(result)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : result;
+                        }
                         if (options.Format == "wide")
                         {
                             var values = new object?[columns.Length];
@@ -320,6 +338,23 @@ public static class PairedMeasurements
             && double.IsFinite(number)
             || double.TryParse(text, NumberStyles.Float, CultureInfo.GetCultureInfo("pt-BR"), out number)
                 && double.IsFinite(number);
+    }
+
+    private static bool TryDate(object value, out double serial)
+    {
+        serial = double.NaN;
+        if (value is DateTime dateTime) { serial = dateTime.ToOADate(); return true; }
+        string text = TableCursor.Text(value).Trim();
+        if (text.Length < 6 || !text.Any(char.IsDigit)) return false;
+        if (DateTime.TryParse(text, CultureInfo.GetCultureInfo("pt-BR"), DateTimeStyles.None, out var date)
+            || DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out date))
+        {
+            serial = date.ToOADate();
+            return true;
+        }
+        double parsed = InventoryMath.Date(text);
+        if (double.IsFinite(parsed) && parsed > 0 && parsed <= 2958465) { serial = parsed; return true; }
+        return false;
     }
 
     private static bool TryYear(object? value, out int year)

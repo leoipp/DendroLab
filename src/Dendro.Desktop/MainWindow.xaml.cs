@@ -1129,6 +1129,26 @@ public partial class MainWindow : Window
                 node.ContextMenu = new ContextMenu();
                 if (missingChartSource) AddRelinkMenu(node, path);
                 Menu(node, "Abrir gráfico", CommandIconKind.Chart, () => OpenChart(path, chart.B("fitting"), chart, false));
+                if (!chart.B("fitting"))
+                {
+                    var siteIndexMenu = new MenuItem
+                    {
+                        Header = "Índice de sítio…",
+                        Icon = ContentMenuIcon(CommandIconKind.SiteIndex),
+                    };
+                    siteIndexMenu.Click += async (_, e) =>
+                    {
+                        e.Handled = true;
+                        try
+                        {
+                            await OpenChart(path, false, chart);
+                            if (ToolContent.Content is ChartView { IsFitting: false } graph)
+                                graph.ConfigureSiteIndexFromContents();
+                        }
+                        catch (Exception ex) { Ui.Error(ex); }
+                    };
+                    node.ContextMenu.Items.Add(siteIndexMenu);
+                }
                 Menu(node, "Ajuste de regressão…", CommandIconKind.Regression, () => OpenChart(path, true, chart));
                 Menu(node, "Fronteira de eficiência…", CommandIconKind.Frontier, () => {
                     SetTool(new FrontierView(this, Session, chart)); return Task.CompletedTask;

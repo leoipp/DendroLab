@@ -52,6 +52,7 @@ internal sealed class ProcessorView : DockPanel
         var form = Ui.Form();
         form.Children.Add(owner.ToolHeader("Processador"));
         Ui.Section(form,"Configuração do processamento");
+        Ui.AddHelp(form, "A ligação entre Lote e equações vigentes é definida em Configurações > Regras de volumetria. Confira a prévia do EQ_COD nessa tela e, depois do processamento, valide EQ_COD e MODELOS APLICADOS no relatório.");
         mode.SelectedIndex = session.Data!["processador"].S("modo") == "resumo_direto" ? 1 : 0;
         System.Windows.Automation.AutomationProperties.SetAutomationId(mode, "Processor.Mode");
         Ui.Field(form, "Tipo de processamento", mode);

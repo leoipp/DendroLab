@@ -75,18 +75,29 @@ public sealed class ColumnExpression
         }
         private Func<object?[], object?> Product()
         {
-            var node = Atom();
+            var node = Power();
             while (true)
             {
                 string? op = Take("*") ? "*" : Take("/") ? "/" : null;
                 if (op == null) return node;
-                var a = node; var b = Atom();
+                var a = node; var b = Power();
                 node = row => {
                     object? left = a(row), right = b(row);
                     if (IsBlankOrZero(left) || IsBlankOrZero(right)) return null;
                     return op == "*" ? Number(left) * Number(right) : Number(left) / Number(right);
                 };
             }
+        }
+        private Func<object?[], object?> Power()
+        {
+            var basis = Atom();
+            if (!Take("^")) return basis;
+            var exponent = Power();
+            return row => {
+                object? left = basis(row), right = exponent(row);
+                if (left == null || right == null || string.IsNullOrWhiteSpace(TableCursor.Text(left)) || string.IsNullOrWhiteSpace(TableCursor.Text(right))) return null;
+                return Math.Pow(Number(left), Number(right));
+            };
         }
         private Func<object?[], object?> Atom()
         {
@@ -136,7 +147,7 @@ public sealed class ColumnExpression
                 do { args.Add(Expression()); } while (Take(";") || Take(","));
                 if (!Take(")")) throw Bad("Falta fechar função");
             }
-            int arity = function switch { "SE" or "EXT.TEXTO" or "SUBSTITUIR" => 3,
+            int arity = function switch { "PI" => 0, "SE" or "EXT.TEXTO" or "SUBSTITUIR" => 3,
                 "ESQUERDA" or "DIREITA" or "CONTEM" or "ANTES" or "DEPOIS" or "DIAS" or "MESES" or "ANOS" => 2,
                 "MAIUSCULA" or "MINUSCULA" or "APARAR" or "TAMANHO" => 1, "MEIO" => 3, _ => -1 };
             if (arity != args.Count || arity < 0) throw Bad($"Função ou quantidade de argumentos inválida: {function}");
@@ -166,6 +177,7 @@ public sealed class ColumnExpression
                 string Slice(string s, int start, int length) => start >= s.Length ? "" : s.Substring(start, Math.Min(length, s.Length - start));
                 string Split(bool after) { string s = S(0), separator = S(1); if (separator.Length == 0) throw new InvalidDataException("Informe um separador não vazio."); int at = s.IndexOf(separator, StringComparison.Ordinal); return at < 0 ? "" : after ? s[(at + separator.Length)..] : s[..at]; }
                 return function switch {
+                    "PI" => Math.PI,
                     "SE" => Truth(A(0)) ? A(1) : A(2),
                     "ESQUERDA" => Slice(S(0), 0, N(1)),
                     "DIREITA" => S(0)[Math.Max(0, S(0).Length - N(1))..],

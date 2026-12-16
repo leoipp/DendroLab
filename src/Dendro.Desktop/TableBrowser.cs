@@ -323,7 +323,7 @@ internal sealed class TableBrowser : DockPanel, IDisposable, IContextRibbonActio
         var pending = new ObservableCollection<Clause>(clauses);
         bool draftAdded = false;
         var active = new ListBox { ItemsSource = pending, DisplayMemberPath = "Label", Height = 145 };
-        form.Children.Add(Ui.Text("Filtrar tabela", 18));
+        form.Children.Add(Ui.ScreenTitle("Filtrar tabela"));
         Ui.Field(form, "Coluna", column);
         Ui.Field(form, "Condição", operation);
         Ui.Field(form, "Valor", value);
@@ -344,20 +344,18 @@ internal sealed class TableBrowser : DockPanel, IDisposable, IContextRibbonActio
         edits.Children.Add(Ui.Button("Remover condição", () => { if (active.SelectedItem is Clause selected) pending.Remove(selected); }));
         edits.Children.Add(Ui.Button("Limpar condições", () => pending.Clear()));
         form.Children.Add(edits);
-        var footer = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        var body = new DockPanel();
-        DockPanel.SetDock(footer, Dock.Bottom); body.Children.Add(footer); body.Children.Add(Ui.Scroll(form));
-        var dialog = Ui.Dialog("Filtrar tabela", body, 560, 650);
-        footer.Children.Add(Ui.Button("Cancelar", () => dialog.DialogResult = false));
-        footer.Children.Add(Ui.Button("Aplicar", () =>
+        Window? dialog = null;
+        var cancel = Ui.Button("Cancelar", () => dialog!.DialogResult = false); cancel.IsCancel = true;
+        var apply = Ui.Button("Aplicar", () =>
         {
             if (!draftAdded && (value.Text.Length > 0 || !value.IsEnabled) && column.SelectedItem is string name)
             {
                 var op = Operators[operation.SelectedIndex];
                 pending.Add(new Clause(new TableFilter(name, op.Operator, value.Text), name + " · " + op.Label + " · " + value.Text));
             }
-            dialog.DialogResult = true;
-        }));
+            dialog!.DialogResult = true;
+        });
+        dialog = Ui.Dialog("Filtrar tabela", Ui.WithFooter(Ui.Scroll(form), cancel, apply), 560, 650);
         if (dialog.ShowDialog() == true) _ = owner.Execute(() => ApplyFilters(pending.ToArray()));
     }
 
@@ -576,11 +574,11 @@ internal sealed class TableBrowser : DockPanel, IDisposable, IContextRibbonActio
     private bool ConfirmDeletion(long count, bool allFiltered)
     {
         var content = Ui.Form();
-        content.Children.Add(Ui.Text($"Excluir {count:N0} linha(s) da tabela?", 20));
+        content.Children.Add(Ui.ScreenTitle($"Excluir {count:N0} linha(s) da tabela?"));
         content.Children.Add(Ui.Text(allFiltered ? "Serão excluídas todas as linhas do filtro, inclusive as de outras páginas." : "Serão excluídas as linhas selecionadas na página atual."));
         content.Children.Add(Ui.Text("A exclusão será gravada no arquivo DLB do projeto e não pode ser desfeita por esta tela."));
         var accept = new Button { Content = $"Excluir {count:N0} linha(s)" }; var cancel = new Button { Content = "Cancelar" };
-        var window = Ui.Dialog("Confirmar exclusão de linhas", Ui.WithToolbar(content, accept, cancel), 580, 340);
+        var window = Ui.Dialog("Confirmar exclusão de linhas", Ui.WithFooter(content, accept, cancel), 580, 340);
         accept.Click += (_, _) => window.DialogResult = true; cancel.Click += (_, _) => window.DialogResult = false;
         return window.ShowDialog() == true;
     }
@@ -599,7 +597,7 @@ internal sealed class TableBrowser : DockPanel, IDisposable, IContextRibbonActio
 
     private string[]? SelectColumns(string initial, bool multiple)
     {
-        var form = Ui.Form(); form.Children.Add(Ui.Text(multiple ? "Selecione as colunas para remover" : "Confirmar remoção da coluna", 20));
+        var form = Ui.Form(); form.Children.Add(Ui.ScreenTitle(multiple ? "Selecione as colunas para remover" : "Confirmar remoção da coluna"));
         var boxes = version!.Columns.Select(c => new CheckBox { Content = c, IsChecked = c == initial, Margin = new Thickness(0, 4, 0, 4) }).ToArray();
         if (!multiple) boxes = boxes.Where(b => b.IsChecked == true).ToArray();
         var choices = new StackPanel(); foreach (var box in boxes) choices.Children.Add(box);
@@ -608,7 +606,7 @@ internal sealed class TableBrowser : DockPanel, IDisposable, IContextRibbonActio
         var accept = new Button(); var cancel = new Button { Content = "Cancelar" };
         void Update() { int count = boxes.Count(b => b.IsChecked == true); accept.Content = $"Remover {count} coluna(s)"; accept.IsEnabled = count > 0 && count < version.Columns.Length; }
         foreach (var box in boxes) box.Click += (_, _) => Update(); Update();
-        var dialog = Ui.Dialog("Remover colunas", Ui.WithToolbar(form, accept, cancel), 650, 550);
+        var dialog = Ui.Dialog("Remover colunas", Ui.WithFooter(form, accept, cancel), 650, 550);
         accept.Click += (_, _) => dialog.DialogResult = true; cancel.Click += (_, _) => dialog.DialogResult = false;
         return dialog.ShowDialog() == true ? boxes.Where(b => b.IsChecked == true).Select(b => b.Content.ToString()!).ToArray() : null;
     }

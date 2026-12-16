@@ -41,6 +41,7 @@ public static class ProjectStore
         var p = Resource("project-defaults").AsObject();
         p.Obj("_dendro")["name"] = name;
         p["ajuste_altura"] = HeightDefaults;
+        MergeDefaults(p.Obj("volume"), VolumeCodeRules.Defaults());
         EnsureInputUnits(p);
         if (p["_dendro"]?[RegressionApplication.StorageKey] is JsonArray savedRegressions)
             RegressionApplication.ValidateCatalog(savedRegressions);
@@ -59,6 +60,7 @@ public static class ProjectStore
         string json = CompactBankFile.ReadTextDataset(path, ProjectMetadataDataset)
             ?? throw new InvalidDataException("O arquivo não contém um projeto DendroLab (.dlb).");
         var p = JsonNode.Parse(json)?.AsObject() ?? throw new InvalidDataException("Metadados do projeto inválidos.");
+        MergeDefaults(p.Obj("volume"), VolumeCodeRules.Defaults());
         RegressionCatalog.Ensure(p);
         EnsureRegistryFallback(p);
         MergeDefaults(p.Obj("processador"), Processing.DirectInventorySummary.Defaults());
@@ -132,6 +134,7 @@ public static class ProjectStore
         Processing.RegistryAgeFallback.Validate(p["cadastro"]?["fallback_idade"]);
         Processing.DirectInventorySummary.Validate(p["processador"]);
         Processing.SiteIndexCalculator.ValidateConfiguration(p);
+        VolumeCodeRules.Validate(p.Obj("volume"));
         RegressionCatalog.Validate(p);
         if (
             project
@@ -208,8 +211,8 @@ public static class ProjectStore
             if (e["modo_saida"] is null) e["modo_saida"] = volumeType == "VCCC" ? "razao" : "direto";
             ValidateCoefficients(e!);
             ModelDefinition.Validate(e!, false);
-            if (!ids.Add(e.S("codigo") + "\0" + volumeType))
-                throw new InvalidDataException("Modelo volumétrico duplicado.");
+            if (e.B("vigente", true) && !ids.Add(e.S("codigo") + "\0" + volumeType))
+                throw new InvalidDataException("Há mais de uma versão vigente para o mesmo ID e tipo de volume.");
         }
         if (p["curvas_crescimento"]?["equacoes"] is JsonArray curves)
         {

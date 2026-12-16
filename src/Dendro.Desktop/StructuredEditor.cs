@@ -14,6 +14,7 @@ internal sealed class StructuredEditor : ScrollViewer
     private readonly string fieldName;
     private readonly bool growthInputs;
     private readonly bool iconArrayActions;
+    private readonly WrapPanel? heightActions;
     private readonly Func<Task<(string Path, string Sheet)?>>? spreadsheetPicker;
     private readonly Dictionary<string, TextBox> fields = new();
     private TextBox? generalModelPathInput;
@@ -27,6 +28,17 @@ internal sealed class StructuredEditor : ScrollViewer
         ["comprimento_vazio_zero"] = "Considerar declinação do comprimento vazia como zero",
         ["largura_vazio_zero"] = "Considerar declinação da largura vazia como zero",
         ["cadastro"] = "Cadastro florestal",
+        ["codigo_modelo"] = "Regra de geração do código",
+        ["inicio_prefixo_lote"] = "Primeira posição do prefixo no lote",
+        ["comprimento_prefixo_lote"] = "Quantidade de caracteres do prefixo",
+        ["posicao_classe_lote"] = "Posição do caractere para 1R/2R",
+        ["valores_classe_2r"] = "Caracteres que indicam 2R",
+        ["sufixo_2r"] = "Sufixo para classe 2R",
+        ["sufixo_padrao"] = "Sufixo para os demais lotes",
+        ["codigo_geral_idade"] = "ID acima do limite de idade",
+        ["mapa_prefixos"] = "Exceções de prefixo do lote",
+        ["prefixo_lote"] = "Prefixo extraído do lote",
+        ["prefixo_modelo"] = "Prefixo do ID do modelo",
         ["fallback_idade"] = "Fallback de idade para chaves ausentes",
         ["processador"] = "Processador",
         ["modo"] = "Tipo de processamento",
@@ -124,6 +136,11 @@ internal sealed class StructuredEditor : ScrollViewer
                 ["fator"] = 1,
                 ["agregacao"] = "media",
             },
+            "mapa_prefixos" => new JsonObject
+            {
+                ["prefixo_lote"] = "",
+                ["prefixo_modelo"] = "",
+            },
             _ => null,
         };
 
@@ -141,6 +158,8 @@ internal sealed class StructuredEditor : ScrollViewer
         this.spreadsheetPicker = spreadsheetPicker;
         this.iconArrayActions = iconArrayActions;
         var form = Ui.Form();
+        if (fieldName == "ajuste_altura")
+            heightActions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         if (fieldName == "fallback_idade") Ui.AddHelp(form, "Somente para chaves ausentes no cadastro. Ex.: GNVIVI00518P10-003 → 01/06/2010; P89 → 01/06/1989. Com corte 30: 00–30 usam 2000; 31–99 usam 1900. Não inventa área efetiva nem outros atributos ausentes.");
         if (value is JsonObject obj)
         {
@@ -166,6 +185,8 @@ internal sealed class StructuredEditor : ScrollViewer
                 form.Children.Add(grid);
             }
             else BuildObject(form, obj);
+            if (heightActions is { Children.Count: > 0 })
+                form.Children.Add(heightActions);
         }
         else if (value is JsonArray a)
             BuildArray(form, a);
@@ -176,6 +197,10 @@ internal sealed class StructuredEditor : ScrollViewer
 
     private void BuildObject(Panel form, JsonObject obj)
     {
+        if (fieldName == "volume")
+            Ui.AddHelp(form, "O Processador usa o ID calculado a partir do Lote e da idade para encontrar os modelos vigentes no catálogo. Configure abaixo as posições, os sufixos, o ID geral e eventuais exceções de prefixo; confira o ID final no campo EQ_COD dos resultados.");
+        if (fieldName == "codigo_modelo")
+            Ui.AddHelp(form, "O prefixo padrão é extraído do Lote usando a posição inicial e o comprimento abaixo. A regra da posição de classe acrescenta o sufixo 1R ou 2R. Em Exceções, associe um prefixo extraído a outro prefixo de ID, sem alterar as demais regras.");
         if (fieldName == "ajuste_altura")
             Ui.AddHelp(form, "As estatísticas de parcela usadas como entradas da RNA são agrupadas por contexto, talhão, parcela, lote e período selecionado. O padrão é ano da data de medição, então dias diferentes do mesmo ano podem compartilhar essas estatísticas sem misturar anos ou contextos. No ajuste fino, a calibração também é separada por contexto, lote e ano da medição.");
         if (fieldName == "variaveis_customizadas")
@@ -251,11 +276,11 @@ internal sealed class StructuredEditor : ScrollViewer
                 {
                     var section = InlineSection(Label(key));
                     Ui.AddHelp(section, "Cadastre aqui colunas calculadas que serão usadas como entradas do modelo. Os nomes e as categorias esperadas vêm do arquivo do modelo; use a leitura das entradas abaixo para consultá-los.");
-                    section.Children.Add(Ui.Button($"Configurar variáveis derivadas ({derivedVariables.Count})…", () =>
+                    var configureVariables = Ui.Button($"Configurar variáveis derivadas ({derivedVariables.Count})…", () =>
                     {
                         var editor = new StructuredEditor(obj[key]!.DeepClone(), key, growthInputs);
-                        var window = Ui.Dialog(Label(key), Ui.WithToolbar(editor, Ui.Button("Aplicar", () => { })));
-                        var apply = ((WrapPanel)((DockPanel)window.Content).Children[0]).Children.OfType<Button>().First();
+                        var apply = Ui.Button("Aplicar", () => { });
+                        var window = Ui.Dialog(Label(key), Ui.WithFooter(editor, apply));
                         apply.Click += (_, _) =>
                         {
                             try
@@ -266,7 +291,9 @@ internal sealed class StructuredEditor : ScrollViewer
                             catch (Exception ex) { Ui.Error(ex); }
                         };
                         window.ShowDialog();
-                    }));
+                    });
+                    if (fieldName == "ajuste_altura") heightActions!.Children.Add(configureVariables);
+                    else section.Children.Add(configureVariables);
                     form.Children.Add(section);
                     continue;
                 }
@@ -318,13 +345,8 @@ internal sealed class StructuredEditor : ScrollViewer
                     () =>
                     {
                         var editor = new StructuredEditor(obj[key]!.DeepClone(), key, growthInputs);
-                        var window = Ui.Dialog(
-                            Label(key),
-                            Ui.WithToolbar(editor, Ui.Button("Aplicar", () => { }))
-                        );
-                        var apply = ((WrapPanel)((DockPanel)window.Content).Children[0])
-                            .Children.OfType<Button>()
-                            .First();
+                        var apply = Ui.Button("Aplicar", () => { });
+                        var window = Ui.Dialog(Label(key), Ui.WithFooter(editor, apply));
                         apply.Click += (_, _) =>
                         {
                             try
@@ -340,7 +362,8 @@ internal sealed class StructuredEditor : ScrollViewer
                         window.ShowDialog();
                     }
                 );
-                form.Children.Add(button);
+                if (fieldName == "ajuste_altura") heightActions!.Children.Add(button);
+                else form.Children.Add(button);
                 continue;
             }
             if (v is JsonValue boolean && boolean.TryGetValue<bool>(out bool b))
@@ -518,17 +541,17 @@ internal sealed class StructuredEditor : ScrollViewer
             if (features.Count > 0) list.SelectedIndex = 0;
             ShowModelInfo(model);
         });
-        readModel.Margin = new Thickness(0, 0, 0, 8);
-        section.Children.Add(readModel);
+        readModel.Margin = new Thickness(0, 0, 6, 6);
+        var actions = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+        actions.Children.Add(readModel);
         section.Children.Add(modelInfo);
-        var row = new DockPanel();
-        add.Margin = new Thickness(6, 0, 0, 0);
-        DockPanel.SetDock(add, Dock.Right);
-        row.Children.Add(add);
-        row.Children.Add(input);
-        section.Children.Add(row);
+        add.Margin = new Thickness(0, 0, 6, 6);
+        remove.Margin = new Thickness(0, 0, 6, 6);
+        actions.Children.Add(add);
+        actions.Children.Add(remove);
+        section.Children.Add(input);
         section.Children.Add(list);
-        section.Children.Add(remove);
+        section.Children.Add(actions);
         form.Children.Add(section);
         commit.Add(() => parent["features"] = new JsonArray(features.Select(s => (JsonNode?)JsonValue.Create(s)).ToArray()));
     }
@@ -689,7 +712,7 @@ internal sealed class StructuredEditor : ScrollViewer
                 var apply = Ui.Button("Aplicar", () => { });
                 var window = Ui.Dialog(
                     add ? "Adicionar item" : "Editar item",
-                    Ui.WithToolbar(editor, apply)
+                    Ui.WithFooter(editor, apply)
                 );
                 apply.Click += (_, _) =>
                 {
@@ -714,7 +737,7 @@ internal sealed class StructuredEditor : ScrollViewer
             {
                 var input = Ui.Input(template.Display());
                 var apply = Ui.Button("Aplicar", () => { });
-                var window = Ui.Dialog("Valor", Ui.WithToolbar(input, apply), 500, 250);
+                var window = Ui.Dialog("Valor", Ui.WithFooter(input, apply), 500, 250);
                 apply.Click += (_, _) =>
                 {
                     JsonNode scalar =
@@ -759,9 +782,11 @@ internal sealed class StructuredEditor : ScrollViewer
         }
         else
         {
-            form.Children.Add(Ui.Button("Adicionar", () => Edit(true)));
-            form.Children.Add(Ui.Button("Editar selecionado", () => Edit(false)));
-            form.Children.Add(Ui.Button("Remover selecionado", RemoveSelected));
+            var actions = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            actions.Children.Add(Ui.Button("Adicionar", () => Edit(true)));
+            actions.Children.Add(Ui.Button("Editar selecionado", () => Edit(false)));
+            actions.Children.Add(Ui.Button("Remover selecionado", RemoveSelected));
+            form.Children.Add(actions);
         }
         list.MouseDoubleClick += (_, _) => Edit(false);
     }

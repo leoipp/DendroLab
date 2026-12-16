@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
+using Dendro.Core.Configuration;
 
 namespace Dendro.Core.Mathematics;
 
@@ -40,10 +42,11 @@ public static class InventoryMath
             : double.NaN;
 
     public static string EquationCode(string lot, double age, double limit = 15) =>
-        age > limit
-            ? "> 15 anos"
-            : (lot.Length > 4 ? lot[4..Math.Min(lot.Length, 6)] : "")
-                + (lot.Length > 11 && "RJKLMNO".Contains(lot[11]) ? "2R" : "1R");
+        VolumeCodeRules.Resolve(lot, age, new JsonObject
+        {
+            ["idade_limite_equacao_geral"] = limit,
+            ["codigo_modelo"] = VolumeCodeRules.Defaults(),
+        });
 
     public static double Gini(IEnumerable<double> source)
     {

@@ -5,14 +5,16 @@ using Dendro.Core.Regression;
 
 namespace Dendro.Desktop;
 
-/// <summary>Builds nine site-index curves around a registered guide equation.</summary>
+/// <summary>Builds configurable site-index curves around a registered guide equation.</summary>
 internal static class SiteIndexCurveOverlay
 {
     private static readonly string[] Colors = ["#277DA1", "#43AA8B", "#F9C74F"];
-    private static readonly string[] Classes = ["Classe 1 · inferior", "Classe 2 · intermediária", "Classe 3 · superior"];
+    private static readonly string[] Classes = ["Inferior", "Intermediária", "Superior"];
     internal const string Anamorphic = "anamorphic";
     internal const string AdaChapmanRichards = "ada_chapman_richards";
     internal const string GadaChapmanRichards = "gada_chapman_richards";
+    internal const string DeviationPercent = "deviation_percent";
+    internal const string CountAndSpacing = "count_spacing";
     private static readonly RegressionFamily AdaFamily = new("ADA · Chapman–Richards (Amaro)",
         "b0*(1-(1-(x3/b0)^(1/b1))^(x/x2))^b1", 2, "site-index-ada-cr", 3);
     private static readonly RegressionFamily GadaFamily = new("GADA · Chapman–Richards modificado",
@@ -20,14 +22,26 @@ internal static class SiteIndexCurveOverlay
         3, "site-index-gada-cr", 3);
 
     internal static void Add(JsonObject chart, JsonObject data, JsonObject model, double referenceAge,
-        double deviationPercent, string curveMethod = Anamorphic)
+        double deviationPercent, string curveMethod = Anamorphic, string spacingMode = DeviationPercent,
+        int siteCount = 9, double siteSpacing = 0, string anchor = "minimum", double anchorValue = 0)
     {
         if (!chart.S("y").Equals(model.S("source_y"), StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"A equação selecionada usa Y={model.S("source_y")}, mas o gráfico usa Y={chart.S("y")}.");
         if (!double.IsFinite(referenceAge) || referenceAge <= 0)
             throw new InvalidOperationException("A idade-base deve ser positiva.");
-        if (!double.IsFinite(deviationPercent) || deviationPercent <= 0 || deviationPercent > 90)
+        if (spacingMode == DeviationPercent && (!double.IsFinite(deviationPercent) || deviationPercent <= 0 || deviationPercent > 90))
             throw new InvalidOperationException("O desvio máximo deve ficar entre 0 e 90%.");
+        if (spacingMode is not (DeviationPercent or CountAndSpacing))
+            throw new InvalidOperationException("Selecione uma definição válida para os valores de IS.");
+        if (spacingMode == CountAndSpacing)
+        {
+            if (siteCount is < 2 or > 50)
+                throw new InvalidOperationException("A quantidade de sítios deve ficar entre 2 e 50.");
+            if (!double.IsFinite(siteSpacing) || siteSpacing <= 0)
+                throw new InvalidOperationException("A distância entre sítios deve ser positiva.");
+            if (anchor is not ("minimum" or "maximum") || !double.IsFinite(anchorValue) || anchorValue <= 0)
+                throw new InvalidOperationException("Informe um IS mínimo ou máximo positivo.");
+        }
 
         var coefficients = (model["coefficients"] as JsonArray ?? []).Select(value => JsonExtensions.Number(value)).ToArray();
         var formula = new Formula(model.S("formula"), Enumerable.Range(0, coefficients.Length).Select(i => "b" + i).Concat(["x", "x1", "t"]));
@@ -39,6 +53,18 @@ internal static class SiteIndexCurveOverlay
         double baseX = referenceAge * scale;
         double baseY = Evaluate(baseX);
         if (!double.IsFinite(baseY) || baseY <= 0) throw new InvalidOperationException("A equação não retorna um valor positivo na idade-base informada.");
+
+        double[] siteIndices = spacingMode == DeviationPercent
+            ? Enumerable.Range(0, 9).Select(index =>
+            {
+                double deviation = -deviationPercent + 2 * deviationPercent * index / 8;
+                return baseY * (1 + deviation / 100);
+            }).ToArray()
+            : Enumerable.Range(0, siteCount).Select(index => anchor == "minimum"
+                ? anchorValue + siteSpacing * index
+                : anchorValue - siteSpacing * (siteCount - 1 - index)).ToArray();
+        if (siteIndices.Any(value => !double.IsFinite(value) || value <= 0))
+            throw new InvalidOperationException("O espaçamento produz um IS não positivo. Reduza a quantidade ou a distância entre sítios.");
 
         JsonObject? dynamicFit = null;
         RegressionFamily? dynamicFamily = null;
@@ -94,11 +120,12 @@ internal static class SiteIndexCurveOverlay
             : Enumerable.Range(0, dynamicFamily!.Parameters).Select(i => dynamicFit.N("b" + i)).ToArray();
         Formula? dynamicFormula = dynamicFamily is null ? null : new Formula(dynamicFamily.Formula,
             Enumerable.Range(0, dynamicFamily.Parameters).Select(i => "b" + i).Concat(["x", "x1", "x2", "x3", "t"]));
-        for (int i = 0; i < 9; i++)
+        for (int i = 0; i < siteIndices.Length; i++)
         {
-            int classIndex = i / 3;
-            double deviation = -deviationPercent + 2 * deviationPercent * i / 8;
-            double targetAtBase = baseY * (1 + deviation / 100);
+            int classIndex = siteIndices.Length == 2
+                ? (i == 0 ? 0 : 2)
+                : Math.Min(2, i * 3 / siteIndices.Length);
+            double targetAtBase = siteIndices[i];
             var curvePoints = new JsonArray();
             for (int step = 0; step <= 200; step++)
             {
@@ -111,7 +138,7 @@ internal static class SiteIndexCurveOverlay
             }
             curves.Add(new JsonObject
             {
-                ["label"] = $"{Classes[classIndex]} · curva {i + 1}",
+                ["label"] = $"{Classes[classIndex]} · IS {targetAtBase:G6}",
                 ["color"] = Colors[classIndex],
                 ["points"] = curvePoints,
             });
@@ -121,7 +148,22 @@ internal static class SiteIndexCurveOverlay
         chart["site_index_model"] = model.S("codigo");
         chart["site_index_curve_method"] = curveMethod;
         chart["site_index_reference_age"] = referenceAge;
-        chart["site_index_deviation_percent"] = deviationPercent;
+        chart["site_index_curve_mode"] = spacingMode;
+        chart["site_index_site_count"] = siteIndices.Length;
+        if (spacingMode == DeviationPercent)
+        {
+            chart["site_index_deviation_percent"] = deviationPercent;
+            chart.Remove("site_index_spacing");
+            chart.Remove("site_index_anchor");
+            chart.Remove("site_index_anchor_value");
+        }
+        else
+        {
+            chart.Remove("site_index_deviation_percent");
+            chart["site_index_spacing"] = siteSpacing;
+            chart["site_index_anchor"] = anchor;
+            chart["site_index_anchor_value"] = anchorValue;
+        }
         chart["site_index_guide"] = new JsonObject
         {
             ["code"] = model.S("codigo"),
@@ -133,6 +175,13 @@ internal static class SiteIndexCurveOverlay
             ["age_unit"] = unit,
             ["year"] = model.N("ano"),
             ["curve_method"] = curveMethod,
+            ["curve_mode"] = spacingMode,
+            ["site_count"] = siteIndices.Length,
+            ["site_spacing"] = spacingMode == CountAndSpacing ? JsonValue.Create(siteSpacing) : null,
+            ["site_anchor"] = spacingMode == CountAndSpacing ? JsonValue.Create(anchor) : null,
+            ["site_anchor_value"] = spacingMode == CountAndSpacing ? JsonValue.Create(anchorValue) : null,
+            ["deviation_percent"] = spacingMode == DeviationPercent ? JsonValue.Create(deviationPercent) : null,
+            ["index_values"] = new JsonArray(siteIndices.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()),
             ["dynamic_model"] = dynamicFamily?.Name,
             ["dynamic_formula"] = dynamicFamily?.Formula,
             ["dynamic_coefficients"] = dynamicCoefficients is null ? null : new JsonArray(

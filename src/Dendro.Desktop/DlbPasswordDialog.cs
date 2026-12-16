@@ -21,11 +21,11 @@ internal static class DlbPasswordDialog
         content.Children.Add(new TextBlock { Text = "Confirme a senha" }); content.Children.Add(confirmation);
         content.Children.Add(new TextBlock { Text = "A senha não é armazenada. Se for perdida, o DendroLab não poderá recuperar os dados.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 8) });
         content.Children.Add(error);
-        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        var dialog = Ui.Dialog("Proteger projeto DLB", content, 500, 320);
+        var dialog = Ui.Dialog("Proteger projeto DLB", new DockPanel(), 500, 320);
         dialog.Owner = owner; dialog.SizeToContent = SizeToContent.Height;
         DlbEncryptionKey? result = null;
         var cancel = Ui.Button("Cancelar", () => dialog.DialogResult = false);
+        cancel.IsCancel = true;
         var accept = Ui.Button("Criar projeto protegido", () =>
         {
             try
@@ -45,7 +45,7 @@ internal static class DlbPasswordDialog
             }
         });
         accept.IsDefault = true; cancel.IsCancel = true;
-        actions.Children.Add(cancel); actions.Children.Add(accept); content.Children.Add(actions);
+        dialog.Content = Ui.WithFooter(Ui.Scroll(content), cancel, accept);
         dialog.Loaded += (_, _) => password.Focus();
         return dialog.ShowDialog() == true ? result : null;
     }
@@ -70,10 +70,11 @@ internal static class DlbPasswordDialog
         var content = new StackPanel { Margin = new Thickness(20) };
         content.Children.Add(new TextBlock { Text = $"Informe a senha para abrir {Path.GetFileName(path)}.", TextWrapping = TextWrapping.Wrap });
         content.Children.Add(password); content.Children.Add(remember); content.Children.Add(error);
-        var dialog = Ui.Dialog("Desbloquear projeto DLB", content, 500, 220);
+        var dialog = Ui.Dialog("Desbloquear projeto DLB", new DockPanel(), 500, 220);
         dialog.Owner = owner; dialog.SizeToContent = SizeToContent.Height;
         DlbEncryptionKey? result = null;
         var cancel = Ui.Button("Cancelar", () => dialog.DialogResult = false);
+        cancel.IsCancel = true;
         string? reminderError = null;
         var accept = Ui.Button("Abrir projeto", () =>
         {
@@ -101,8 +102,7 @@ internal static class DlbPasswordDialog
             }
         });
         accept.IsDefault = true; cancel.IsCancel = true;
-        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        actions.Children.Add(cancel); actions.Children.Add(accept); content.Children.Add(actions);
+        dialog.Content = Ui.WithFooter(Ui.Scroll(content), cancel, accept);
         dialog.Loaded += (_, _) => password.Focus();
         bool accepted = dialog.ShowDialog() == true;
         if (accepted && reminderError != null)

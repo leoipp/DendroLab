@@ -39,7 +39,7 @@
               </ControlTemplate.Triggers>
             </ControlTemplate>
           </Button.Template>
-          <Path x:Name="RibbonPinGlyph" Data="{StaticResource PinAutoHide}" Fill="#304A60" Width="10" Height="10" Stretch="Uniform" />
+          <Path x:Name="RibbonPinGlyph" Data="{StaticResource PinAutoHide}" Fill="{StaticResource Ui.Text}" Width="10" Height="10" Stretch="Uniform" />
         </Button>
         <TabControl x:Name="Ribbon" Height="140" BorderThickness="0" PreviewMouseLeftButtonUp="RibbonTabClick" SelectionChanged="RibbonTabChanged" ClipToBounds="True">
           <TabItem Header="Projeto">
@@ -210,7 +210,7 @@
         </TabControl>
       </DockPanel>
     </Border>
-    <Border x:Name="StatusBarHost" DockPanel.Dock="Bottom" Height="38" Background="#F5F8FB" BorderBrush="#DBE3EC" BorderThickness="0,1,0,0" Padding="12,0">
+    <Border x:Name="StatusBarHost" DockPanel.Dock="Bottom" Height="38" Background="{StaticResource Ui.Surface}" BorderBrush="{StaticResource Ui.Border}" BorderThickness="0,1,0,0" Padding="12,0">
       <Grid HorizontalAlignment="Stretch">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*" />
@@ -229,12 +229,12 @@
       </Grid>
     </Border>
     <Border x:Name="DocumentNavigationHost" DockPanel.Dock="Top" Visibility="Collapsed"
-            Background="#F5F8FB" BorderBrush="#DBE3EC" BorderThickness="0,0,0,1" Padding="8,3">
+            Background="{StaticResource Ui.Surface}" BorderBrush="{StaticResource Ui.Border}" BorderThickness="0,0,0,1" Padding="8,3">
       <StackPanel x:Name="DocumentNavigationButtons" Orientation="Horizontal" HorizontalAlignment="Right" />
     </Border>
     <ad:DockingManager
       x:Name="DockManager"
-      Background="#EBF0F5"
+      Background="{StaticResource Ui.Workspace}"
       AnchorableTitleTemplate="{StaticResource PaneTitle}"
       AnchorableHeaderTemplate="{StaticResource PaneTabTitle}"
     >
@@ -243,7 +243,7 @@
           <Setter Property="ItemContainerStyle">
             <Setter.Value>
               <Style TargetType="TabItem">
-                <Setter Property="Background" Value="#F5F8FB" />
+                <Setter Property="Background" Value="{StaticResource Ui.Surface}" />
                 <Setter Property="Foreground" Value="#607487" />
                 <Setter Property="Padding" Value="10,5" />
                 <Setter Property="MinHeight" Value="27" />
@@ -252,7 +252,7 @@
                 <Setter Property="Template">
                   <Setter.Value>
                     <ControlTemplate TargetType="TabItem">
-                      <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderThickness="0,0,0,1" BorderBrush="#D5DFE9" CornerRadius="0" SnapsToDevicePixels="True">
+                      <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Ui.Border}" CornerRadius="0" SnapsToDevicePixels="True">
                         <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"
                                           Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="Stretch" />
                       </Border>
@@ -263,7 +263,7 @@
                         <Trigger Property="IsSelected" Value="True">
                           <Setter TargetName="Surface" Property="Background" Value="White" />
                           <Setter Property="Panel.ZIndex" Value="1" />
-                          <Setter Property="Foreground" Value="#304A60" />
+                          <Setter Property="Foreground" Value="{StaticResource Ui.Text}" />
                         </Trigger>
                         <Trigger Property="local:ResponsiveAnchorableTabPanel.IsFirstTab" Value="True">
                           <Setter TargetName="Surface" Property="BorderThickness" Value="1,0,0,1" />

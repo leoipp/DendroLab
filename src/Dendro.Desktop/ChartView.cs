@@ -63,7 +63,7 @@ internal sealed partial class ChartView : DockPanel
     private readonly CheckBox compareModels = new() { Content = "Ajustar e comparar modelos", Margin = new Thickness(2, 5, 2, 7) };
     private readonly CheckBox showCurrentCurve = new() { Content = "Mostrar curva vigente do catálogo", Margin = new Thickness(2, 5, 2, 5) };
     private readonly ComboBox currentCurveSource = Ui.Combo(["Regressão salva", "Índice de sítio", "Crescimento e produção"]);
-    private readonly ComboBox siteIndexModel = new();
+    private ComboBox siteIndexModel = new();
     private readonly WrapPanel objectiveSelector = new() { Orientation = Orientation.Horizontal };
     private readonly Dictionary<string, CheckBox> objectiveChecks = new(StringComparer.Ordinal);
     private readonly TextBox weightExponent = Ui.Input("1");
@@ -71,14 +71,19 @@ internal sealed partial class ChartView : DockPanel
     private readonly StackPanel weightedObjectiveFields = new(), projectionObjectiveFields = new();
     private readonly HashSet<string> selectedObjectives = new(StringComparer.Ordinal) { "ols" };
     private bool updatingObjectiveChecks;
-    private readonly TextBox siteIndexReferenceAge = Ui.Input("7");
-    private readonly TextBox siteIndexDeviation = Ui.Input("20");
-    private readonly ComboBox siteIndexCurveMethod = Ui.Combo([
+    private TextBox siteIndexReferenceAge = Ui.Input("7");
+    private TextBox siteIndexDeviation = Ui.Input("20");
+    private ComboBox siteIndexSpacingMode = Ui.Combo(["Desvio percentual da curva-guia", "Quantidade e distância entre sítios"]);
+    private TextBox siteIndexCount = Ui.Input("9");
+    private TextBox siteIndexSpacing = Ui.Input("2");
+    private ComboBox siteIndexAnchor = Ui.Combo(["IS mínimo", "IS máximo"]);
+    private TextBox siteIndexAnchorValue = Ui.Input("10");
+    private ComboBox siteIndexCurveMethod = Ui.Combo([
         "Anamórfica · proporção pela curva-guia",
         "ADA · Chapman–Richards (Amaro)",
         "GADA · Chapman–Richards modificado",
     ]);
-    private readonly CheckBox showSiteIndexCurves = new() { Content = "Mostrar nove curvas de índice de sítio", Margin = new Thickness(2, 5, 2, 5) };
+    private readonly CheckBox showSiteIndexCurves = new() { Content = "Mostrar curvas de índice de sítio", Margin = new Thickness(2, 5, 2, 5) };
     private JsonObject[] siteIndexModels = [];
     private string currentCurveMessage = "";
     private readonly ComboBox comparePredictors = Ui.Combo([
@@ -121,6 +126,7 @@ internal sealed partial class ChartView : DockPanel
             System.Windows.Automation.AutomationProperties.SetAutomationId(y, "Chart.Y");
             Ui.Field(data, "X", x);
             Ui.Field(data, "Y", y);
+            Ui.AddHelp(data, "Campos textuais são tratados como categorias: cada valor distinto recebe uma posição no eixo e observações com o mesmo texto ficam agrupadas nessa posição.");
             axisFilterButton = Ui.Button("Filtrar X / Y…", OpenAxisFilterDialog);
             axisFilterButton.ToolTip = "Filtra as observações usadas no gráfico por intervalo de X, Y ou ambos. Não altera a planilha de origem.";
             Ui.Field(data, "Filtro dos dados", axisFilterButton);
@@ -194,23 +200,6 @@ internal sealed partial class ChartView : DockPanel
             violinOutlierRule.SelectedIndex = 0;
             tabs.Items.Add(new TabItem { Header = "Violino", Content = Ui.Scroll(violin) });
 
-            var siteIndex = Ui.Form();
-            Ui.Section(siteIndex, "Famílias de curvas de índice de sítio");
-            siteIndexModels = session.Meta.Arr("site_index_models").OfType<JsonObject>()
-                .Where(model => model.B("vigente", true) && model.S("source_y") is "Hd" or "DAPd")
-                .OrderBy(model => model.S("codigo"), StringComparer.OrdinalIgnoreCase).ToArray();
-            siteIndexModel.ItemsSource = siteIndexModels.Select(model => $"{model.S("codigo")} · {model.S("name")} · Y={model.S("source_y")} · base {model.N("reference_age"):G5} {model.S("age_unit")}").ToArray();
-            if (siteIndexModels.Length > 0) siteIndexModel.SelectedIndex = 0;
-            Ui.Field(siteIndex, "Equação-guia vigente", siteIndexModel);
-            Ui.Field(siteIndex, "Família de curvas", siteIndexCurveMethod);
-            Ui.Field(siteIndex, "Idade-base no eixo X (anos)", siteIndexReferenceAge);
-            Ui.Field(siteIndex, "Desvio máximo na idade-base (%)", siteIndexDeviation);
-            siteIndex.Children.Add(showSiteIndexCurves);
-            siteIndexCurveMethod.SelectedIndex = 0;
-            Ui.AddHelp(siteIndex, "Anamórfica usa a equação-guia. ADA e GADA ajustam Chapman–Richards com pares de idade e altura observada, agrupados pela coluna de estrato, que deve identificar a parcela. Cada parcela precisa ter medições em pelo menos duas idades. GADA usa a parametrização modificada estudada para eucalipto no Brasil. As nove curvas passam pelos valores de índice de sítio definidos na idade-base. Para base de 84 meses, informe 7 anos.");
-            var applyCurves = Ui.AsyncButton("Aplicar curvas ao gráfico", () => owner.Execute(ApplySiteIndexCurves));
-            Ui.StyleAction(applyCurves, Ui.ActionEmphasis.Primary);
-            tabs.Items.Add(new TabItem { Header = "Índice de sítio", Content = ChartActionPanel(siteIndex, applyCurves) });
         }
         var fit = Ui.Form();
         Ui.Section(fit, "Modelo de regressão");
@@ -1072,14 +1061,34 @@ internal sealed partial class ChartView : DockPanel
                 if (siteIndexModel.SelectedIndex < 0 || siteIndexModel.SelectedIndex >= siteIndexModels.Length)
                     throw new InvalidOperationException("Cadastre ou selecione uma equação vigente de índice de sítio.");
                 double referenceAge = Ui.Number(siteIndexReferenceAge.Text);
-                double deviation = Ui.Number(siteIndexDeviation.Text);
+                string spacingMode = siteIndexSpacingMode.SelectedIndex == 1
+                    ? SiteIndexCurveOverlay.CountAndSpacing
+                    : SiteIndexCurveOverlay.DeviationPercent;
+                double deviation = spacingMode == SiteIndexCurveOverlay.DeviationPercent
+                    ? Ui.Number(siteIndexDeviation.Text)
+                    : 0;
+                int siteCount = 9;
+                double siteSpacing = 0;
+                string anchor = "minimum";
+                double anchorValue = 0;
+                if (spacingMode == SiteIndexCurveOverlay.CountAndSpacing)
+                {
+                    double countValue = Ui.Number(siteIndexCount.Text);
+                    if (countValue != Math.Truncate(countValue) || countValue < 2 || countValue > 50)
+                        throw new InvalidOperationException("A quantidade de sítios deve ser um número inteiro entre 2 e 50.");
+                    siteCount = (int)countValue;
+                    siteSpacing = Ui.Number(siteIndexSpacing.Text);
+                    anchor = siteIndexAnchor.SelectedIndex == 1 ? "maximum" : "minimum";
+                    anchorValue = Ui.Number(siteIndexAnchorValue.Text);
+                }
                 string curveMethod = siteIndexCurveMethod.SelectedIndex switch
                 {
                     1 => SiteIndexCurveOverlay.AdaChapmanRichards,
                     2 => SiteIndexCurveOverlay.GadaChapmanRichards,
                     _ => SiteIndexCurveOverlay.Anamorphic,
                 };
-                SiteIndexCurveOverlay.Add(config, data, siteIndexModels[siteIndexModel.SelectedIndex], referenceAge, deviation, curveMethod);
+                SiteIndexCurveOverlay.Add(config, data, siteIndexModels[siteIndexModel.SelectedIndex], referenceAge,
+                    deviation, curveMethod, spacingMode, siteCount, siteSpacing, anchor, anchorValue);
             }
             else if (config.B("site_index_overlay"))
             {
@@ -1089,6 +1098,11 @@ internal sealed partial class ChartView : DockPanel
                 config.Remove("site_index_curve_method");
                 config.Remove("site_index_reference_age");
                 config.Remove("site_index_deviation_percent");
+                config.Remove("site_index_curve_mode");
+                config.Remove("site_index_site_count");
+                config.Remove("site_index_spacing");
+                config.Remove("site_index_anchor");
+                config.Remove("site_index_anchor_value");
                 config.Remove("site_index_guide");
             }
         }
@@ -1096,8 +1110,12 @@ internal sealed partial class ChartView : DockPanel
         Render(data);
         if (!fitting && fitCurrentGraph != null)
         {
-            fitCurrentGraph.IsEnabled = true;
-            fitCurrentGraph.ToolTip = "Abrir regressão usando este gráfico atualizado.";
+            bool categorical = data["chart"] is JsonObject generatedChart
+                && (generatedChart.B("x_categorical") || generatedChart.B("y_categorical"));
+            fitCurrentGraph.IsEnabled = !categorical;
+            fitCurrentGraph.ToolTip = categorical
+                ? "Ajuste de regressão exige eixos X e Y numéricos."
+                : "Abrir regressão usando este gráfico atualizado.";
         }
         int keptPoints, removedPoints, distinctXCount;
         if (ChartPointView.IsPacked(data))
@@ -1132,18 +1150,121 @@ internal sealed partial class ChartView : DockPanel
             + (currentCurveMessage.Length > 0 ? "\n" + currentCurveMessage : "");
     }
 
-    private async Task ApplySiteIndexCurves()
+    private void OpenSiteIndexDialog()
     {
-        showSiteIndexCurves.IsChecked = true;
+        siteIndexModels = session.Meta.Arr("site_index_models").OfType<JsonObject>()
+            .Where(model => model.B("vigente", true) && model.S("source_y") is "Hd" or "DAPd")
+            .OrderBy(model => model.S("codigo"), StringComparer.OrdinalIgnoreCase).ToArray();
+        if (siteIndexModels.Length == 0)
+            throw new InvalidOperationException("Cadastre um modelo vigente de índice de sítio com resposta Hd ou DAPd antes de gerar as curvas.");
+
+        var form = Ui.Form();
+        Ui.Section(form, "Famílias de curvas de índice de sítio");
+        siteIndexModel = Ui.Combo(siteIndexModels.Select(model =>
+            $"{model.S("codigo")} · {model.S("name")} · Y={model.S("source_y")} · base {model.N("reference_age"):G5} {model.S("age_unit")}").ToArray());
+        string existingModelCode = config.S("site_index_model");
+        int existingModelIndex = Array.FindIndex(siteIndexModels, model => model.S("codigo") == existingModelCode);
+        siteIndexModel.SelectedIndex = existingModelIndex >= 0 ? existingModelIndex : 0;
+        siteIndexCurveMethod = Ui.Combo([
+            "Anamórfica · proporção pela curva-guia",
+            "ADA · Chapman–Richards (Amaro)",
+            "GADA · Chapman–Richards modificado",
+        ]);
+        siteIndexCurveMethod.SelectedIndex = config.S("site_index_curve_method") switch
+        {
+            SiteIndexCurveOverlay.AdaChapmanRichards => 1,
+            SiteIndexCurveOverlay.GadaChapmanRichards => 2,
+            _ => 0,
+        };
+        siteIndexReferenceAge = Ui.Input(config.N("site_index_reference_age", 7).ToString("G6", CultureInfo.CurrentCulture));
+        siteIndexDeviation = Ui.Input(config.N("site_index_deviation_percent", 20).ToString("G6", CultureInfo.CurrentCulture));
+        siteIndexSpacingMode = Ui.Combo(["Desvio percentual da curva-guia", "Quantidade e distância entre sítios"]);
+        siteIndexSpacingMode.SelectedIndex = config.S("site_index_curve_mode") == SiteIndexCurveOverlay.CountAndSpacing ? 1 : 0;
+        siteIndexCount = Ui.Input(config.N("site_index_site_count", 9).ToString(CultureInfo.InvariantCulture));
+        siteIndexSpacing = Ui.Input(config.N("site_index_spacing", 2).ToString("G6", CultureInfo.CurrentCulture));
+        siteIndexAnchor = Ui.Combo(["IS mínimo", "IS máximo"]);
+        siteIndexAnchor.SelectedIndex = config.S("site_index_anchor") == "maximum" ? 1 : 0;
+        siteIndexAnchorValue = Ui.Input(config.N("site_index_anchor_value", 10).ToString("G6", CultureInfo.CurrentCulture));
+
+        Ui.Field(form, "Equação-guia vigente", siteIndexModel);
+        Ui.Field(form, "Família de curvas", siteIndexCurveMethod);
+        Ui.Field(form, "Idade-base no eixo X (anos)", siteIndexReferenceAge);
+        Ui.Field(form, "Definição dos valores de IS", siteIndexSpacingMode);
+        var deviationField = Ui.Field(form, "Desvio máximo na idade-base (%)", siteIndexDeviation);
+        var countField = Ui.Field(form, "Quantidade de sítios (2–50)", siteIndexCount);
+        var spacingField = Ui.Field(form, "Distância entre sítios de IS (unidade de Y)", siteIndexSpacing);
+        var anchorField = Ui.Field(form, "Referência do limite", siteIndexAnchor);
+        var anchorValueField = Ui.Field(form, "Valor do IS mínimo ou máximo na idade-base (unidade de Y)", siteIndexAnchorValue);
+        void UpdateSiteIndexSpacingFields()
+        {
+            bool customSpacing = siteIndexSpacingMode.SelectedIndex == 1;
+            deviationField.Visibility = customSpacing ? Visibility.Collapsed : Visibility.Visible;
+            countField.Visibility = customSpacing ? Visibility.Visible : Visibility.Collapsed;
+            spacingField.Visibility = customSpacing ? Visibility.Visible : Visibility.Collapsed;
+            anchorField.Visibility = customSpacing ? Visibility.Visible : Visibility.Collapsed;
+            anchorValueField.Visibility = customSpacing ? Visibility.Visible : Visibility.Collapsed;
+        }
+        siteIndexSpacingMode.SelectionChanged += (_, _) => UpdateSiteIndexSpacingFields();
+        UpdateSiteIndexSpacingFields();
+        Ui.AddHelp(form, "Anamórfica usa a equação-guia. ADA e GADA ajustam Chapman–Richards com pares de idade e altura observada por parcela. Escolha o desvio percentual ou defina quantidade, distância entre IS e o limite mínimo ou máximo na idade-base. Os valores usam a mesma unidade da variável Y da equação-guia.");
+
+        Window? dialog = null;
+        var close = Ui.Button("Fechar", () => dialog?.Close());
+        var apply = Ui.AsyncButton("Aplicar curvas ao gráfico", async () =>
+        {
+            showSiteIndexCurves.IsChecked = true;
+            await Generate();
+            dialog?.Close();
+        }, Ui.ActionEmphasis.Primary);
+        dialog = Ui.Dialog("Índice de sítio", Ui.WithFooter(Ui.Scroll(form), close, apply), 760, 800);
+        dialog.ShowDialog();
+    }
+
+    internal void ConfigureSiteIndexFromContents()
+    {
+        if (fitting) throw new InvalidOperationException("Abra um gráfico, não um ajuste de regressão, para configurar o índice de sítio.");
+        OpenSiteIndexDialog();
+    }
+
+    private async Task RemoveSiteIndexCurves()
+    {
+        showSiteIndexCurves.IsChecked = false;
         await Generate();
     }
 
     private void Render(JsonObject data)
     {
         var saved = config.DeepClone().AsObject();
-        currentCurveMessage = fitting && saved.B("show_current_curve")
+        if (data["chart"] is JsonObject generatedChart)
+            foreach (string key in new[] { "x_categorical", "y_categorical", "x_categories", "y_categories", "log_x", "log_y", "xmin", "xmax", "ymin", "ymax", "x_tick_step", "y_tick_step", "filter_x_min", "filter_x_max", "filter_y_min", "filter_y_max" })
+            {
+                if (generatedChart.ContainsKey(key)) saved[key] = generatedChart[key]?.DeepClone();
+                else saved.Remove(key);
+            }
+        bool categoricalAxis = saved.B("x_categorical") || saved.B("y_categorical");
+        bool wasLoading = loading;
+        loading = true;
+        try
+        {
+            bool categoricalX = saved.B("x_categorical"), categoricalY = saved.B("y_categorical");
+            logx.IsEnabled = xmin.IsEnabled = xmax.IsEnabled = xTickStep.IsEnabled = !categoricalX;
+            logy.IsEnabled = ymin.IsEnabled = ymax.IsEnabled = yTickStep.IsEnabled = !categoricalY;
+            if (categoricalX) { logx.IsChecked = false; xmin.Clear(); xmax.Clear(); xTickStep.Clear(); }
+            if (categoricalY) { logy.IsChecked = false; ymin.Clear(); ymax.Clear(); yTickStep.Clear(); }
+        }
+        finally { loading = wasLoading; }
+        currentCurveMessage = fitting && saved.B("show_current_curve") && !categoricalAxis
             ? CurrentCurveOverlay.Add(session.Data!, saved, data, session.ContentName(saved.S("path"), saved))
-            : "";
+            : fitting && saved.B("show_current_curve") && categoricalAxis
+                ? "Curvas de regressão não são exibidas quando há eixo categórico."
+                : "";
+        if (axisFilterButton != null)
+        {
+            axisFilterButton.IsEnabled = !categoricalAxis;
+            axisFilterButton.ToolTip = categoricalAxis
+                ? "Filtros por intervalo só se aplicam a eixos numéricos."
+                : "Filtra as observações usadas no gráfico por intervalo de X, Y ou ambos. Não altera a planilha de origem.";
+        }
         var plot = new ScatterPlot
         {
             Config = saved,
@@ -1156,6 +1277,10 @@ internal sealed partial class ChartView : DockPanel
             ? "Selecione por clique ou contorno. Shift restringe o arraste a uma linha horizontal ou vertical; Ctrl acrescenta; Delete remove; Esc limpa. A seleção sincroniza com o violino."
             : null;
         var regressionMenu = new MenuItem { Header = "Ajuste de regressão…" };
+        regressionMenu.IsEnabled = !categoricalAxis;
+        regressionMenu.ToolTip = categoricalAxis
+            ? "Ajuste de regressão exige eixos X e Y numéricos."
+            : null;
         regressionMenu.Click += async (_, e) =>
         {
             e.Handled = true;
@@ -1163,6 +1288,31 @@ internal sealed partial class ChartView : DockPanel
         };
         plot.ContextMenu = new ContextMenu();
         plot.ContextMenu.Items.Add(regressionMenu);
+        if (!fitting)
+        {
+            var siteIndexMenu = new MenuItem
+            {
+                Header = "Índice de sítio…",
+                Icon = new CommandIcon { Kind = CommandIconKind.SiteIndex, Width = CommandIcon.MenuSize, Height = CommandIcon.MenuSize },
+            };
+            siteIndexMenu.Click += (_, e) =>
+            {
+                e.Handled = true;
+                try { OpenSiteIndexDialog(); }
+                catch (Exception ex) { Ui.Error(ex); }
+            };
+            plot.ContextMenu.Items.Add(siteIndexMenu);
+            if (saved.B("site_index_overlay"))
+            {
+                var removeSiteIndexMenu = new MenuItem { Header = "Remover curvas de índice de sítio" };
+                removeSiteIndexMenu.Click += async (_, e) =>
+                {
+                    e.Handled = true;
+                    await owner.Execute(RemoveSiteIndexCurves);
+                };
+                plot.ContextMenu.Items.Add(removeSiteIndexMenu);
+            }
+        }
         var body = new System.Windows.Controls.Grid();
         var graphTabs = new TabControl();
         var scatterBody = new System.Windows.Controls.Grid();
@@ -1332,7 +1482,10 @@ internal sealed partial class ChartView : DockPanel
                 "bic",
                 "n",
             };
-            var headers = leadingHeaders.Concat(Enumerable.Range(0, coefficients).Select(i => "b" + i)).ToArray();
+            var headers = leadingHeaders
+                .Concat(Enumerable.Range(0, coefficients).SelectMany(i => new[] { "b" + i, "se_b" + i, "cv_b" + i }))
+                .Append("max_abs_correlation")
+                .ToArray();
             var rows = new JsonArray();
             foreach (var fit in fits)
                 rows.Add(
@@ -1358,7 +1511,10 @@ internal sealed partial class ChartView : DockPanel
                 "BIC",
                 "N",
             };
-            var captions = leadingCaptions.Concat(Enumerable.Range(0, coefficients).Select(i => "b" + i)).ToArray();
+            var captions = leadingCaptions
+                .Concat(Enumerable.Range(0, coefficients).SelectMany(i => new[] { "b" + i, "EP b" + i, "CV% b" + i }))
+                .Append("|r| máx")
+                .ToArray();
             var table = Ui.Grid(
                 new JsonObject
                 {

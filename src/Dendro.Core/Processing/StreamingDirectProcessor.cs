@@ -173,8 +173,9 @@ internal static class StreamingDirectProcessor
             || processing.B("remover_duplicadas")
             || config.At("ajuste_altura").S("h_mode", "KEEP_FILE") != "KEEP_FILE"
             || config.At("cadastro.fallback_idade").B("ativo")) return null;
-        var equations = config.Obj("volume").Arr("equacoes").OfType<JsonObject>().Where(e => e.S("tipo_volume", "VTCC") == "VTCC").ToArray();
-        if (config.Obj("volume").Arr("equacoes").OfType<JsonObject>().Any(e => e.S("tipo_volume", "VTCC") != "VTCC")) return null;
+        var allEquations = config.Obj("volume").Arr("equacoes").OfType<JsonObject>().ToArray();
+        var equations = allEquations.Where(e => e.S("tipo_volume", "VTCC") == "VTCC" && e.B("vigente", true)).ToArray();
+        if (allEquations.Any(e => e.B("vigente", true) && e.S("tipo_volume", "VTCC") != "VTCC")) return null;
         if (equations.Length == 0 || equations.Any(e => e["entradas"] is not null || e.S("formula").Length > 0)) return null;
         _ = SiteIndexCalculator.Create(config);
 
@@ -327,7 +328,7 @@ internal static class StreamingDirectProcessor
         using var summary = new DirectInventorySummary(output, config);
         double dapScale = config.At("arquivo_entrada.unidades").S("dap", "mm") == "cm" ? 10 : 1;
         double heightScale = config.At("arquivo_entrada.unidades").S("altura", "dm") switch { "cm" => .1, "m" => 10, _ => 1 };
-        double ageLimit = config.At("volume").N("idade_limite_equacao_geral", 15), factor = config.At("volume").N("fator", 1);
+        double factor = config.At("volume").N("fator", 1);
         var models = equations.ToDictionary(e => e.S("codigo"), e => e!, StringComparer.Ordinal);
         bool temporal = config.At("estatisticas").B("chave_temporal_ativa");
         long rowNumber = 1, rows = 0;
@@ -362,7 +363,7 @@ internal static class StreamingDirectProcessor
             if (planting > measured)
                 throw new InvalidDataException($"Linha {rowNumber}: data de plantio {DateLabel(planting)} posterior à data de medição {DateLabel(measured)} para o talhão '{stand}', parcela '{plot}', lote '{lot}'.");
             double age = Math.Floor(measured - planting) / 365.25;
-            string code = InventoryMath.EquationCode(lot, age, ageLimit), curve = InventoryMath.EquationCode(lot, 0);
+            string code = VolumeCodeRules.Resolve(lot, age, config.Obj("volume")), curve = VolumeCodeRules.Resolve(lot, 0, config.Obj("volume"));
             if (!models.TryGetValue(code, out var equation))
                 throw new InvalidDataException($"Linha {rowNumber}: equação {code} não encontrada na configuração.");
             if (!(area > 0 && double.IsFinite(area))) throw new InvalidDataException($"Linha {rowNumber}: área corrigida inválida.");

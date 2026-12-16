@@ -9,12 +9,13 @@
         <ResourceDictionary Source="Controls.xaml" />
         <ResourceDictionary Source="ShellStyles.xaml" />
       </ResourceDictionary.MergedDictionaries>
-      <SolidColorBrush x:Key="Accent" Color="#21669D" />
+      <!-- Compatibilidade com pontos existentes que ainda consultam o recurso legado. -->
+      <SolidColorBrush x:Key="Accent" Color="{StaticResource Ui.AccentColor}" />
       <Style TargetType="Window">
         <Setter Property="FontFamily" Value="Segoe UI" />
         <Setter Property="FontSize" Value="13" />
-        <Setter Property="Background" Value="#F4F6F9" />
-        <Setter Property="Foreground" Value="#263D52" />
+        <Setter Property="Background" Value="{StaticResource Ui.Surface}" />
+        <Setter Property="Foreground" Value="{StaticResource Ui.Text}" />
       </Style>
       <Style TargetType="DataGrid">
         <Setter Property="AutoGenerateColumns" Value="True" />
@@ -23,15 +24,15 @@
         <Setter Property="EnableRowVirtualization" Value="True" />
         <Setter Property="EnableColumnVirtualization" Value="True" />
         <Setter Property="GridLinesVisibility" Value="Horizontal" />
-        <Setter Property="HorizontalGridLinesBrush" Value="#E6EBF1" />
+        <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource Ui.Border}" />
         <Setter Property="AlternatingRowBackground" Value="#F7F9FC" />
         <Setter Property="RowHeight" Value="30" />
         <Setter Property="HeadersVisibility" Value="Column" />
         <Setter Property="BorderThickness" Value="0" />
       </Style>
       <Style TargetType="DataGridColumnHeader">
-        <Setter Property="Background" Value="#EDF2F7" />
-        <Setter Property="Foreground" Value="#324B63" />
+        <Setter Property="Background" Value="{StaticResource Ui.Surface}" />
+        <Setter Property="Foreground" Value="{StaticResource Ui.Text}" />
         <Setter Property="Padding" Value="10,9" />
         <Setter Property="FontWeight" Value="SemiBold" />
       </Style>

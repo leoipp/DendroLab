@@ -20,7 +20,7 @@ internal sealed class ManualWindow : Window
     private readonly RichTextBox reader = new()
     {
         IsReadOnly = true, IsReadOnlyCaretVisible = false, BorderThickness = new Thickness(0),
-        VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
         Background = Brushes.White, Padding = new Thickness(24, 12, 24, 16)
     };
     internal static IReadOnlyList<ManualTopic> Topics { get; } = LoadTopics();
@@ -29,11 +29,12 @@ internal sealed class ManualWindow : Window
     {
         Title = "Manual do DendroLab";
         Width = 1180; Height = 820; MinWidth = 760; MinHeight = 500;
+        Ui.FitToWorkArea(this);
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Brushes.White;
         var root = new DockPanel { Background = Brushes.White }; Content = root;
         var header = new StackPanel { Margin = new Thickness(20, 12, 20, 10) };
-        header.Children.Add(Ui.Text("Manual do DendroLab", 23));
+        header.Children.Add(Ui.ScreenTitle("Manual do DendroLab"));
         header.Children.Add(Ui.Text("Ferramentas, cálculos, configurações e exemplos de uso. Pesquise um termo ou escolha um assunto na árvore.", 12));
         DockPanel.SetDock(header, Dock.Top); root.Children.Add(header);
         var columns = new Grid(); columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300), MinWidth = 210 });

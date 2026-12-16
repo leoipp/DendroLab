@@ -25,7 +25,7 @@ internal static class RegressionFitRegistration
         Ui.Field(form, "Variáveis explicativas", Ui.Text((int)fit.N("predictor_count", 1) + "P", 13));
         var save = Ui.Button("Salvar regressão", () => { });
         var cancel = Ui.Button("Cancelar", () => { });
-        var window = Ui.Dialog("Salvar regressão para aplicação", Ui.WithToolbar(Ui.Scroll(form), cancel, save), 680, 520);
+        var window = Ui.Dialog("Salvar regressão para aplicação", Ui.WithFooter(Ui.Scroll(form), cancel, save), 680, 520);
         cancel.Click += (_, _) => window.Close();
         save.Click += (_, _) =>
         {

@@ -96,6 +96,15 @@ internal static partial class Ui
             Margin = new Thickness(0, 3, 0, 6),
         };
 
+    public static TextBlock ScreenTitle(string text) =>
+        new() { Text = text, Style = Application.Current.FindResource("Ui.ScreenTitle") as Style };
+
+    public static TextBlock SectionTitle(string text) =>
+        new() { Text = text, Style = Application.Current.FindResource("Ui.SectionTitle") as Style };
+
+    public static TextBlock HelperText(string text) =>
+        new() { Text = text, Style = Application.Current.FindResource("Ui.HelperText") as Style };
+
     public static TextBox Input(string text = "") => new() { Text = text };
 
     public static Button Button(string label, Action click, ActionEmphasis? emphasis = null, ActionTone tone = ActionTone.Neutral, ActionSize size = ActionSize.Medium)
@@ -201,8 +210,7 @@ internal static partial class Ui
 
     public static FrameworkElement Field(Panel panel, string label, UIElement field)
     {
-        var labelElement = Text(label, 11.5);
-        labelElement.Foreground = new SolidColorBrush(Color.FromRgb(91, 113, 133));
+        var labelElement = HelperText(label);
         labelElement.FontWeight = FontWeights.SemiBold;
         labelElement.Margin = new Thickness(0, 2, 0, 3);
         System.Windows.Automation.AutomationProperties.SetLabeledBy(field, labelElement);
@@ -221,43 +229,29 @@ internal static partial class Ui
 
     public static Border ActionFooter(params Button[] buttons)
     {
-        var row = new Grid();
-        for (int i = 0; i < buttons.Length; i++)
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        foreach (var button in OrderAndStyleActions(buttons))
         {
-            row.ColumnDefinitions.Add(new ColumnDefinition());
-            var button = buttons[i];
             button.HorizontalAlignment = HorizontalAlignment.Right;
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
             button.ContentTemplate = Application.Current.FindResource("ActionLabel") as DataTemplate;
-            System.Windows.Controls.Grid.SetColumn(button, i);
+            button.Margin = new Thickness(8, 0, 0, 0);
             row.Children.Add(button);
         }
-        return new Border { Child = row, Background = System.Windows.Media.Brushes.White,
-            BorderBrush = (Brush)Application.Current.FindResource("Ui.Border"), BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(12, 8, 12, 8) };
+        return new Border
+        {
+            Child = row,
+            Background = (Brush)Application.Current.FindResource("Ui.Surface"),
+            BorderBrush = (Brush)Application.Current.FindResource("Ui.Border"),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(12, 8, 12, 8),
+        };
     }
 
     public static DockPanel WithFooter(UIElement body, params Button[] buttons)
     {
         var panel = new DockPanel { Background = Brushes.White, LastChildFill = true };
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-        };
-        foreach (var button in buttons)
-        {
-            button.Margin = new Thickness(4, 0, 0, 0);
-            actions.Children.Add(button);
-        }
-        var footer = new Border
-        {
-            Background = (Brush)Application.Current.FindResource("Ui.Surface"),
-            BorderBrush = (Brush)Application.Current.FindResource("Ui.Border"),
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(12, 8, 12, 8),
-            Child = actions,
-        };
+        var footer = ActionFooter(buttons);
         DockPanel.SetDock(footer, Dock.Bottom);
         panel.Children.Add(footer);
         panel.Children.Add(body);
@@ -267,21 +261,24 @@ internal static partial class Ui
     public static Border IconActionFooter(params Button[] buttons)
     {
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        foreach (var button in buttons)
+        foreach (var button in OrderAndStyleActions(buttons))
         {
             var label = button.Content?.ToString()
                 ?? System.Windows.Automation.AutomationProperties.GetName(button)
                 ?? "Ação";
-            button.ContentTemplate = null;
-            button.Content = new CommandIcon { Kind = ActionIcon(label), Width = CommandIcon.ActionSize, Height = CommandIcon.ActionSize };
+            button.Tag = ActionIcon(label);
+            button.ContentTemplate = Application.Current.FindResource("ActionLabelWithIcon") as DataTemplate;
+            button.Content = label;
             button.ToolTip = label;
-            button.Width = 38;
-            button.MinWidth = 38;
-            button.Height = 36;
+            button.Width = double.NaN;
+            button.MinWidth = 0;
+            button.MaxWidth = 280;
+            button.Height = double.NaN;
             button.MinHeight = 36;
-            button.Padding = new Thickness(7);
-            button.Margin = new Thickness(3, 0, 0, 0);
+            button.Padding = new Thickness(12, 7, 12, 7);
+            button.Margin = new Thickness(8, 0, 0, 0);
             button.HorizontalAlignment = HorizontalAlignment.Center;
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
             System.Windows.Automation.AutomationProperties.SetName(button, label);
             ToolTipService.SetShowOnDisabled(button, true);
             actions.Children.Add(button);
@@ -289,12 +286,66 @@ internal static partial class Ui
         return new Border
         {
             Child = actions,
-            Background = Brushes.White,
+            Background = (Brush)Application.Current.FindResource("Ui.Surface"),
             BorderBrush = (Brush)Application.Current.FindResource("Ui.Border"),
             BorderThickness = new Thickness(0, 1, 0, 0),
             Padding = new Thickness(12, 8, 12, 8),
         };
     }
+
+    private static Button[] OrderAndStyleActions(Button[] buttons)
+    {
+        if (buttons.Length == 0) return [];
+
+        var labels = buttons.Select(ActionLabel).ToArray();
+        bool IsCancellation(int index) => buttons[index].IsCancel || IsCancelAction(labels[index]);
+        bool IsDestructive(int index) => IsDangerAction(labels[index]);
+        bool IsExplicitPrimary(int index)
+        {
+            object current = buttons[index].ReadLocalValue(FrameworkElement.StyleProperty);
+            return ReferenceEquals(current, Application.Current.TryFindResource("PrimaryActionButton"))
+                || ReferenceEquals(current, Application.Current.TryFindResource("CriticalPrimaryActionButton"));
+        }
+
+        int primary = Enumerable.Range(0, buttons.Length).LastOrDefault(IsExplicitPrimary, -1);
+        if (primary < 0)
+            primary = Enumerable.Range(0, buttons.Length).LastOrDefault(i => !IsCancellation(i) && (IsPrimaryAction(labels[i]) || IsDestructive(i)), -1);
+        if (primary < 0 && buttons.Length == 1 && !IsCancellation(0)) primary = 0;
+        if (primary < 0) primary = Enumerable.Range(0, buttons.Length).LastOrDefault(i => !IsCancellation(i), -1);
+
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            var button = buttons[i];
+            object currentStyle = button.ReadLocalValue(FrameworkElement.StyleProperty);
+            if (IsDestructive(i) && i == primary
+                && ReferenceEquals(currentStyle, Application.Current.TryFindResource("DangerActionButton")))
+            {
+                StyleAction(button, ActionEmphasis.Primary, ActionTone.Critical);
+                continue;
+            }
+            if (currentStyle != DependencyProperty.UnsetValue) continue;
+            if (IsDestructive(i))
+                StyleAction(button, i == primary ? ActionEmphasis.Primary : ActionEmphasis.Secondary, ActionTone.Critical);
+            else
+                StyleAction(button, i == primary ? ActionEmphasis.Primary : ActionEmphasis.Secondary);
+        }
+
+        return Enumerable.Range(0, buttons.Length)
+            .OrderBy(i => IsCancellation(i) ? 0 : i == primary ? 2 : 1)
+            .Select(i => buttons[i])
+            .ToArray();
+    }
+
+    private static string ActionLabel(Button button) =>
+        button.Content?.ToString()
+        ?? System.Windows.Automation.AutomationProperties.GetName(button)
+        ?? "Ação";
+
+    private static bool IsCancelAction(string label) =>
+        label.StartsWith("cancel", StringComparison.OrdinalIgnoreCase)
+        || label.StartsWith("voltar", StringComparison.OrdinalIgnoreCase)
+        || label.StartsWith("fechar", StringComparison.OrdinalIgnoreCase)
+        || label.StartsWith("dispensar", StringComparison.OrdinalIgnoreCase);
 
     private static CommandIconKind ActionIcon(string label)
     {
@@ -324,17 +375,10 @@ internal static partial class Ui
 
     public static void Section(Panel panel, string title)
     {
-        var heading = new TextBlock
-        {
-            Text = title,
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(48, 74, 96)),
-            Margin = new Thickness(0, 12, 0, 4),
-        };
+        var heading = SectionTitle(title);
         panel.Children.Add(new Border
         {
-            BorderBrush = new SolidColorBrush(Color.FromRgb(224, 232, 239)),
+            BorderBrush = (Brush)Application.Current.FindResource("Ui.Border"),
             BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(0, 0, 0, 3),
             Margin = new Thickness(0, 2, 0, 7),
@@ -394,11 +438,18 @@ internal static partial class Ui
         || label.StartsWith("Cadastrar modelo", StringComparison.OrdinalIgnoreCase)
         || label.StartsWith("Salvar", StringComparison.OrdinalIgnoreCase)
         || label.StartsWith("Aprovar versão", StringComparison.OrdinalIgnoreCase)
-        || label.StartsWith("Criar grupo", StringComparison.OrdinalIgnoreCase);
+        || label.StartsWith("Criar grupo", StringComparison.OrdinalIgnoreCase)
+        || label.StartsWith("Confirmar", StringComparison.OrdinalIgnoreCase)
+        || label.StartsWith("Continuar", StringComparison.OrdinalIgnoreCase)
+        || label.StartsWith("Finalizar", StringComparison.OrdinalIgnoreCase)
+        || label.StartsWith("Usar", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsDangerAction(string label) =>
         label.StartsWith("Remover revisão", StringComparison.OrdinalIgnoreCase)
-        || label.StartsWith("Excluir revisão", StringComparison.OrdinalIgnoreCase);
+        || label.StartsWith("Excluir revisão", StringComparison.OrdinalIgnoreCase)
+        || label.StartsWith("Excluir", StringComparison.OrdinalIgnoreCase)
+        || label.StartsWith("Remover", StringComparison.OrdinalIgnoreCase)
+        || label.StartsWith("Apagar", StringComparison.OrdinalIgnoreCase);
 
     public static void Error(Exception ex)
     {
@@ -549,6 +600,7 @@ internal static partial class Ui
             ShowInTaskbar = false,
             Owner = ActiveWindow,
         };
+        FitToWorkArea(window);
         System.Windows.Automation.AutomationProperties.SetName(accept, actionLabel);
         accept.Click += (_, _) => window.DialogResult = true;
         if (cancel != null) cancel.Click += (_, _) => window.DialogResult = false;
@@ -659,30 +711,54 @@ internal static partial class Ui
     )
     {
         RemoveRepeatedDialogTitle(content, title);
+        var workArea = SystemParameters.WorkArea;
+        double maxWidth = Math.Max(320, workArea.Width * .94);
+        double maxHeight = Math.Max(240, workArea.Height * .92);
+        double fittedWidth = Math.Min(width, maxWidth);
+        double fittedHeight = Math.Min(height, maxHeight);
         var window = new Window
         {
             Title = title,
             Content = content,
-            Width = width,
-            Height = height,
-            MinWidth = 480,
-            MinHeight = 320,
+            Width = fittedWidth,
+            Height = fittedHeight,
+            MinWidth = Math.Min(480, fittedWidth),
+            MinHeight = Math.Min(320, fittedHeight),
+            MaxWidth = maxWidth,
+            MaxHeight = maxHeight,
             Owner = ActiveWindow,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false,
         };
+        FitToWorkArea(window);
         window.SourceInitialized += (_, _) => HideDialogIcon(window);
         return window;
+    }
+
+    public static void FitToWorkArea(Window window)
+    {
+        var workArea = SystemParameters.WorkArea;
+        double maxWidth = Math.Max(320, workArea.Width * .94);
+        double maxHeight = Math.Max(240, workArea.Height * .92);
+        window.MaxWidth = Math.Min(window.MaxWidth, maxWidth);
+        window.MaxHeight = Math.Min(window.MaxHeight, maxHeight);
+        if (!double.IsNaN(window.Width)) window.Width = Math.Min(window.Width, window.MaxWidth);
+        if (!double.IsNaN(window.Height)) window.Height = Math.Min(window.Height, window.MaxHeight);
+        window.MinWidth = Math.Min(window.MinWidth, window.MaxWidth);
+        window.MinHeight = Math.Min(window.MinHeight, window.MaxHeight);
     }
 
     public static DockPanel WithToolbar(UIElement body, params Button[] buttons)
     {
         var p = new DockPanel { Background = Brushes.White };
-        var bar = new WrapPanel { Margin = new Thickness(10, 6, 10, 6) };
-        foreach (var b in buttons)
-            bar.Children.Add(b);
-        DockPanel.SetDock(bar, Dock.Top);
-        p.Children.Add(bar);
+        var toolbar = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 10) };
+        foreach (var button in OrderAndStyleActions(buttons))
+        {
+            button.Margin = new Thickness(8, 0, 0, 0);
+            toolbar.Children.Add(button);
+        }
+        DockPanel.SetDock(toolbar, Dock.Top);
+        p.Children.Add(toolbar);
         p.Children.Add(body);
         return p;
     }

@@ -8,7 +8,7 @@ internal sealed class ProjectView : ScrollViewer
     public ProjectView(ProjectSession session)
     {
         var form = Ui.Form();
-        form.Children.Add(Ui.Text("Projeto florestal", 28));
+        form.Children.Add(Ui.ScreenTitle("Projeto florestal"));
         Ui.AddHelp(form, "Organize os dados, cadastre os modelos e execute as ferramentas no mesmo projeto.");
         var name = Ui.Input(session.Meta.S("name"));
         Ui.Field(form, "Nome do projeto", name);

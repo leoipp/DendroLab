@@ -143,7 +143,7 @@ internal sealed class ModelValidationView : ToolFormView
         var report = await Task.Run(() => ModelValidation.Run(selected.Table, y, estimates, cancellation), cancellation);
         var result = BuildResult(report, selected.Name, selected.Table.Table);
         owner.Document("model-validation:" + selected.Path + ":" + selected.Table.Table,
-            "Validação · " + selected.Name, Ui.WithToolbar(result,
+            "Validação · " + selected.Name, Ui.WithFooter(result,
                 Ui.Button("Exportar resultados XLSX…", () => Export(report, selected.Name))));
         status.Text = $"Comparação concluída · {report.Series.Length} modelo(s).";
         owner.Log(status.Text);
@@ -153,7 +153,7 @@ internal sealed class ModelValidationView : ToolFormView
     {
         var body = new DockPanel { LastChildFill = true };
         var header = new StackPanel { Margin = new Thickness(10, 6, 10, 8) };
-        header.Children.Add(Ui.Text($"Validação de modelos · {sourceName} · {tableName}", 17));
+        header.Children.Add(Ui.ScreenTitle($"Validação de modelos · {sourceName} · {tableName}"));
         Ui.AddHelp(header, "Cada linha de métricas usa somente os pares válidos daquele modelo. O gráfico de dispersão compara observado no eixo X e estimado no eixo Y; a diagonal representa estimativa perfeita. O histograma considera erros relativos de −1 a 1, normalizados pela soma das frequências.");
         var seriesChoice = Ui.Combo(report.Series.Select(series => series.Metrics.EstimateColumn));
         seriesChoice.SelectedIndex = 0;

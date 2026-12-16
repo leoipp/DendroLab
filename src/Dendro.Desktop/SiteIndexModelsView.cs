@@ -159,7 +159,7 @@ internal sealed class SiteIndexModelsView : DockPanel, IContextRibbonActions
         Ui.Field(form, "Coluna de idade (t)", ageColumn);
         var save = Ui.Button("Salvar modelo", () => { });
         var cancel = Ui.Button("Cancelar", () => { });
-        var window = Ui.Dialog("Editar modelo de índice de sítio", Ui.WithToolbar(Ui.Scroll(form), cancel, save), 720, 840);
+        var window = Ui.Dialog("Editar modelo de índice de sítio", Ui.WithFooter(Ui.Scroll(form), cancel, save), 720, 840);
         cancel.Click += (_, _) => window.Close();
         save.Click += (_, _) =>
         {
